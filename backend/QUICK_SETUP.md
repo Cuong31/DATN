@@ -1,64 +1,21 @@
-# Quick Setup - MySQL Database
+# Backend Quick Setup (SQLite)
 
-## Bước 1: Khởi động MySQL
+Ứng dụng hiện dùng SQLite, file database mặc định là `backend/db.sqlite3`.
 
-**XAMPP:**
-1. Mở XAMPP Control Panel
-2. Start MySQL service
+## 1) (Tùy chọn) Tạo database
 
-**Hoặc MySQL riêng:**
+Nếu chưa có `db.sqlite3`, chạy:
 ```bash
-net start MySQL80
+cd backend
+python manage.py migrate
 ```
 
-## Bước 2: Import Database
-
-Mở Command Prompt hoặc PowerShell và chạy:
-
-```bash
-mysql -u root < d:\vlu\dtb_romania.sql
-```
-
-Nếu có password:
-```bash
-mysql -u root -p < d:\vlu\dtb_romania.sql
-```
-
-## Bước 3: Test Connection
+## 2) Chạy backend
 
 ```bash
 cd backend
-venv\Scripts\Activate.ps1
-python test_connection.py
-```
-
-Nếu thấy "✅ MySQL connection successful!" → Thành công!
-
-## Bước 4: Chạy Django Server
-
-```bash
 python manage.py runserver
 ```
 
-Server sẽ chạy tại: http://localhost:8000
-
-## Lưu ý
-
-- Database name: `hotel_romania`
-- User: `root`
-- Password: (trống nếu XAMPP)
-- Port: `3306`
-
-Nếu MySQL có password, set environment variable:
-```bash
-set MYSQL_PASSWORD=your_password
-```
-
-## Tài khoản có sẵn trong database
-
-Sau khi import SQL, bạn có thể đăng nhập với:
-- Email: `admin@hotelromania.local` / `customer@hotelromania.local`
-- Password: (cần set lại vì chỉ có hash placeholder)
-
-Hoặc đăng ký tài khoản mới qua frontend.
+Backend chạy tại: http://localhost:8000
 
