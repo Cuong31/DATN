@@ -1,11 +1,12 @@
 "use client";
 import React, { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../../../lib/hooks/useAuth";
 
 const LoginForm = ({ showSignupLink = false }) => {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { login } = useAuth();
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -22,6 +23,15 @@ const LoginForm = ({ showSignupLink = false }) => {
     const result = await login({ email, password });
 
     if (result.success) {
+      const redirectPath = searchParams.get("redirect");
+      const isSafeRedirect =
+        typeof redirectPath === "string" &&
+        redirectPath.startsWith("/") &&
+        !redirectPath.startsWith("//");
+      if (isSafeRedirect) {
+        router.push(redirectPath);
+        return;
+      }
       const role = (result.data?.user?.role || "customer").toLowerCase();
       if (role === "admin") {
         router.push("/admin");

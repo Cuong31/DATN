@@ -1,5 +1,6 @@
 // src/features/hotel/components/HotelInfoPanel.jsx
 import React from "react";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const HotelInfoPanel = ({ hotel }) => {
   return (
@@ -22,7 +23,7 @@ const HotelInfoPanel = ({ hotel }) => {
           <h4>Tiện ích nổi bật</h4>
           <ul>
             {hotel.amenities.map((a) => (
-              <li key={a}>{a}</li>
+              <li key={a}>{translateAmenityLabel(a)}</li>
             ))}
           </ul>
         </div>

@@ -2,6 +2,7 @@
 import React from "react";
 import { formatRoomPrice } from "../../../lib/utils/pricing";
 import { useRouter } from "next/navigation";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const HotelResultCard = ({ hotel }) => {
   const router = useRouter();
@@ -42,7 +43,7 @@ const HotelResultCard = ({ hotel }) => {
 
         <div className="search-card-tags">
           {hotel.amenities_list?.slice(0, 3).map((amenity, index) => (
-            <span key={index}>{amenity.name}</span>
+            <span key={index}>{translateAmenityLabel(amenity.name)}</span>
           )) || hotel.tags?.map((tag, index) => (
             <span key={index}>{tag}</span>
           ))}

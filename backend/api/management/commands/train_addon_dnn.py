@@ -12,6 +12,7 @@ class Command(BaseCommand):
         parser.add_argument("--epochs", type=int, default=20)
         parser.add_argument("--batch-size", type=int, default=32)
         parser.add_argument("--k-values", type=str, default="4,5,6")
+        parser.add_argument("--records-limit", type=int, default=2000)
 
     def handle(self, *args, **options):
         base_dir = getattr(settings, "BASE_DIR", os.getcwd())
@@ -22,6 +23,7 @@ class Command(BaseCommand):
             epochs=options["epochs"],
             batch_size=options["batch_size"],
             k_values=k_values or (4, 5, 6),
+            records_limit=options["records_limit"],
         )
         self.stdout.write(self.style.SUCCESS(f"Exported artifacts to {result['output_dir']}"))
 

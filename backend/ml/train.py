@@ -1,6 +1,7 @@
 import json
 import os
 from datetime import datetime
+from collections import Counter
 
 import numpy as np
 
@@ -33,11 +34,19 @@ def _ensure_torch():
         raise RuntimeError("PyTorch is required for training. Please install torch.")
 
 
-def train_and_export(output_dir, epochs=20, batch_size=32, hidden_dim=64, z_dim=12, k_values=(4, 5, 6)):
+def train_and_export(
+    output_dir,
+    epochs=20,
+    batch_size=32,
+    hidden_dim=64,
+    z_dim=12,
+    k_values=(4, 5, 6),
+    records_limit=2000,
+):
     _ensure_torch()
     os.makedirs(output_dir, exist_ok=True)
 
-    records = collect_training_records(limit=100)
+    records = collect_training_records(limit=records_limit)
     if len(records) == 0:
         raise RuntimeError("Not enough session data to train.")
     addon_vocab = build_addon_vocab(records, addon_dim=23)

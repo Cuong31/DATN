@@ -80,7 +80,7 @@ def collect_training_records(limit=100):
         if room_type_id:
             room_type = room_type_cache.get(room_type_id)
             if room_type is None:
-                room_type = RoomType.objects.filter(id=room_type_id).first()
+                room_type = RoomType.objects.filter(room_type_id=room_type_id).first()
                 room_type_cache[room_type_id] = room_type
         num_adults = session.num_adults or last_event.num_adults or 1
         num_children = session.num_children or last_event.num_children or 0

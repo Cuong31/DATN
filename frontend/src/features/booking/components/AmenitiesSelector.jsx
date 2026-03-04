@@ -1,7 +1,15 @@
 "use client";
 import React from "react";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
+import { formatVnd } from "../../../lib/utils/pricing";
 
-const AmenitiesSelector = ({ amenities = [], selected = [], onChange, loading = false }) => {
+const AmenitiesSelector = ({
+  amenities = [],
+  selected = [],
+  onChange,
+  loading = false,
+  amenityPriceMap = {},
+}) => {
   const toggle = (item) => {
     const exists = selected.includes(item);
     const next = exists
@@ -55,7 +63,10 @@ const AmenitiesSelector = ({ amenities = [], selected = [], onChange, loading = 
               checked={selected.includes(a)}
               onChange={() => toggle(a)}
             />
-            <span style={{ fontSize: 14 }}>{a}</span>
+            <span style={{ fontSize: 14, flex: 1 }}>{translateAmenityLabel(a)}</span>
+            <span style={{ fontSize: 13, fontWeight: 600, color: "#2563eb" }}>
+              +{formatVnd(amenityPriceMap[a] || 0)}
+            </span>
           </label>
         ))}
       </div>
@@ -78,7 +89,7 @@ const AmenitiesSelector = ({ amenities = [], selected = [], onChange, loading = 
       )}
       {selected.length > 0 && (
         <div style={{ color: "#2563eb", fontSize: 13 }}>
-          Đã chọn: {selected.join(", ")}
+          Đã chọn: {selected.map((item) => translateAmenityLabel(item)).join(", ")}
         </div>
       )}
     </div>

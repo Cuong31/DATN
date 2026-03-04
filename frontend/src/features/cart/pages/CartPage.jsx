@@ -1,62 +1,114 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Navbar from "../../../shared/components/layout/Navbar";
 import Footer from "../../../shared/components/layout/Footer";
-import { createBooking } from "../../../lib/api/bookings";
+import { cancelBooking, getMyBookings } from "../../../lib/api/bookings";
 import { useAuth } from "../../../lib/hooks/useAuth";
-import { useCart } from "../../../lib/hooks/useCart";
 import Link from "next/link";
-import { formatRoomPrice } from "../../../lib/utils/pricing";
+import { useRouter } from "next/navigation";
+import { formatRoomPrice, formatVnd } from "../../../lib/utils/pricing";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const CartPage = () => {
   const { authenticated } = useAuth();
-  const { items, loading, error, fetchCart, removeItem } = useCart();
+  const router = useRouter();
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
   const [loadingId, setLoadingId] = useState(null);
-  const [depositAgree, setDepositAgree] = useState({});
 
-  // mark from second item require deposit
-  const normalizedItems = items.map((item, index) => ({
-    ...item,
-    require_deposit: index >= 1 ? true : item.require_deposit,
-  }));
-
-  // reset consent when cart changes
-  useEffect(() => {
-    setDepositAgree({});
-  }, [items]);
-
-  const handleCheckout = async (item) => {
-    if (!authenticated) {
-      alert("Vui lòng đăng nhập trước khi tạo booking.");
-      return;
-    }
-    const key = item.cart_item_id || item.id;
-    if (item.require_deposit && !depositAgree[key]) {
-      alert("Phòng này cần cọc trước. Vui lòng tick đồng ý trước khi đặt.");
-      return;
-    }
-    setLoadingId(key);
-    const payload = {
-      room_type_id: Number(item.room_type_id),
-      room_id: item.room_id ? Number(item.room_id) : null,
-      guest_full_name: item.guest_full_name,
-      guest_email: item.guest_email,
-      guest_phone: item.guest_phone,
-      check_in_date: item.check_in_date,
-      check_out_date: item.check_out_date,
-      num_adults: Number(item.num_adults) || 1,
-      num_children: Number(item.num_children) || 0,
-      special_request: item.special_request || "",
-      currency: "USD",
-    };
-    const res = await createBooking(payload);
+  const fetchBookings = async () => {
+    if (!authenticated) return;
+    setLoading(true);
+    const res = await getMyBookings();
     if (res.success) {
-      alert(`Đã tạo đặt phòng #${res.data.booking_id || res.data.id}`);
-      await removeItem(key);
+      const data = Array.isArray(res.data) ? res.data : res.data?.results || [];
+      setBookings(data);
+      setError(null);
     } else {
-      alert(res.error?.message || res.error?.detail || "Tạo đặt phòng thất bại");
+      setError(res.error);
+    }
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    fetchBookings();
+  }, [authenticated]);
+
+  const parseAmenities = (specialRequest) => {
+    const raw = String(specialRequest || "");
+    if (!raw) return [];
+    const cleaned = raw
+      .replace(/^Amenities requested:\s*/i, "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((s) => s.replace(/\s*\(\d[\d.,]*\s*đ\)\s*$/i, "").trim());
+    return cleaned.map((name) => translateAmenityLabel(name));
+  };
+
+  const getAmenitySurchargeVnd = (specialRequest) => {
+    const raw = String(specialRequest || "");
+    if (!raw) return 0;
+    const matches = raw.match(/\(([\d.,\s]+)\s*(?:đ|vnd)\)/gi) || [];
+    return matches.reduce((sum, token) => {
+      const numeric = String(token).replace(/[^\d]/g, "");
+      const value = Number(numeric || 0);
+      return sum + (Number.isNaN(value) ? 0 : value);
+    }, 0);
+  };
+
+  const visibleBookings = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    return bookings
+      .filter((booking) => {
+        const status = String(booking.status || "").toLowerCase();
+        if (["checked_in", "completed", "cancelled"].includes(status)) {
+          return false;
+        }
+
+        const checkInDate = new Date(booking.check_in_date);
+        if (Number.isNaN(checkInDate.getTime())) {
+          return false;
+        }
+        checkInDate.setHours(0, 0, 0, 0);
+        return checkInDate > today;
+      })
+      .sort((a, b) => {
+        const createdA = new Date(a.created_at || 0).getTime();
+        const createdB = new Date(b.created_at || 0).getTime();
+        if (createdA !== createdB) {
+          return createdB - createdA;
+        }
+        return Number(b.booking_id || b.id || 0) - Number(a.booking_id || a.id || 0);
+      });
+  }, [bookings]);
+
+  const handleCancelBooking = async (booking) => {
+    const bookingId = booking.booking_id || booking.id;
+    if (!bookingId) return;
+    const canCancel = !["checked_in", "completed", "cancelled"].includes(String(booking.status || "").toLowerCase());
+    if (!canCancel) {
+      alert("Đơn này không thể hủy ở trạng thái hiện tại.");
+      return;
+    }
+    const key = bookingId;
+    setLoadingId(key);
+    const res = await cancelBooking(bookingId);
+    if (res.success) {
+      await fetchBookings();
+    } else {
+      alert(res.error?.message || res.error?.detail || "Hủy đặt phòng thất bại");
     }
     setLoadingId(null);
+  };
+
+  const openBookingDetail = (booking) => {
+    const bookingId = booking.booking_id || booking.id;
+    if (!bookingId) return;
+    router.push(`/stay-details?bookingId=${bookingId}&viewOnly=1&from=cart`);
   };
 
   return (
@@ -66,7 +118,7 @@ const CartPage = () => {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>Giỏ đặt phòng</h1>
           <button
-            onClick={fetchCart}
+            onClick={fetchBookings}
             style={{
               padding: "8px 12px",
               borderRadius: 8,
@@ -87,28 +139,38 @@ const CartPage = () => {
 
         {loading && <p>Đang tải giỏ...</p>}
 
-        {!loading && normalizedItems.length === 0 && (
+        {!loading && visibleBookings.length === 0 && (
           <p style={{ marginTop: 16 }}>
-            Giỏ trống. Hãy đặt phòng, hệ thống sẽ tự lưu vào giỏ sau khi đặt thành công.
+            Chưa có đơn đặt phòng chưa check-in trong tương lai.
             {" "}
             <Link href="/home" style={{ color: "#2563eb" }}>Về trang chủ</Link>
           </p>
         )}
 
-        {!loading && normalizedItems.length > 0 && (
+        {!loading && visibleBookings.length > 0 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
-            {normalizedItems.map((item, index) => {
-              const key = item.cart_item_id || item.id;
+            {visibleBookings.map((item) => {
+              const bookingDisplayId = item.booking_id || item.id;
+              const amenities = parseAmenities(item.special_request);
+              const amenitySurchargeVnd = getAmenitySurchargeVnd(item.special_request);
               const roomTypeName =
                 item.room_type?.name ||
-                item.room?.room_type?.name ||
-                item.room_name ||
-                null;
+                "Loại phòng —";
               const roomTypeId =
-                item.room_type_id ?? item.room?.room_type?.room_type_id ?? null;
+                item.room_type?.room_type_id ?? item.room_type_id ?? null;
+              const canCancel = !["checked_in", "completed", "cancelled"].includes(String(item.status || "").toLowerCase());
               return (
               <div
-                key={key}
+                key={bookingDisplayId}
+                role="button"
+                tabIndex={0}
+                onClick={() => openBookingDetail(item)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    openBookingDetail(item);
+                  }
+                }}
                 style={{
                   border: "1px solid #e5e7eb",
                   borderRadius: 10,
@@ -116,11 +178,15 @@ const CartPage = () => {
                   display: "grid",
                   gridTemplateColumns: "1fr auto",
                   gap: 8,
+                  cursor: "pointer",
                 }}
               >
                 <div>
+                  <div style={{ color: "#2563eb", fontWeight: 700, marginBottom: 2 }}>
+                    ID đặt phòng: #{bookingDisplayId}
+                  </div>
                   <div style={{ fontWeight: 700 }}>
-                    {roomTypeName ||
+                    Loại phòng: {roomTypeName ||
                       (roomTypeId ? `Loại phòng ${roomTypeId}` : "Loại phòng —")}{" "}
                     {item.room?.room_number
                       ? `(Phòng #${item.room.room_number})`
@@ -132,67 +198,48 @@ const CartPage = () => {
                     {item.check_in_date} → {item.check_out_date} · {item.num_adults} khách
                   </div>
                   <div style={{ color: "#4b5563", fontSize: 13 }}>
-                    Khách: {item.guest_full_name || "—"} · {item.guest_phone || "—"}
+                    Tên khách: {item.guest_full_name || "—"}
                   </div>
-                  {item.price_snapshot && (
+                  <div style={{ color: "#4b5563", fontSize: 13 }}>
+                    Số điện thoại: {item.guest_phone || "—"}
+                  </div>
+                  <div style={{ color: "#4b5563", fontSize: 13 }}>
+                    Email: {item.guest_email || "—"}
+                  </div>
+                  {(item.total_price || amenitySurchargeVnd > 0) && (
                     <div style={{ color: "#111827", fontSize: 13, fontWeight: 600 }}>
-                      Giá tham chiếu: {formatRoomPrice(item.price_snapshot, item.currency || "USD")}
+                      Tổng tiền: {formatRoomPrice(item.total_price || 0, item.currency || "USD")}
                     </div>
                   )}
-                  {item.special_request && (
+                  {amenitySurchargeVnd > 0 && (
                     <div style={{ color: "#111827", fontSize: 13 }}>
-                      Yêu cầu: {item.special_request}
+                      Phụ phí tiện ích: +{formatVnd(amenitySurchargeVnd)}
                     </div>
                   )}
-                  {item.require_deposit && (
-                    <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6, color: "#b91c1c", fontWeight: 600 }}>
-                      <input
-                        type="checkbox"
-                        checked={!!depositAgree[key]}
-                        onChange={(e) =>
-                          setDepositAgree((prev) => ({
-                            ...prev,
-                            [key]: e.target.checked,
-                          }))
-                        }
-                      />
-                      Phòng này cần cọc trước (bắt buộc tick để đặt)
-                    </label>
+                  {amenities.length > 0 && (
+                    <div style={{ color: "#111827", fontSize: 13 }}>
+                      Tiện ích: {amenities.join(", ")}
+                    </div>
                   )}
                 </div>
                 <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
                   <button
-                    onClick={() => handleCheckout(item)}
-                    disabled={
-                      loadingId === key ||
-                      (item.require_deposit && !depositAgree[key])
-                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleCancelBooking(item);
+                    }}
+                    disabled={loadingId === bookingDisplayId || !canCancel}
                     style={{
                       padding: "8px 12px",
                       borderRadius: 8,
-                      border: "none",
-                      background: "#2563eb",
-                      color: "#fff",
-                      cursor:
-                        loadingId === key ||
-                        (item.require_deposit && !depositAgree[key])
-                          ? "not-allowed"
-                          : "pointer",
+                      border: "1px solid #ef4444",
+                      background: canCancel ? "#fff1f2" : "#f3f4f6",
+                      color: canCancel ? "#b91c1c" : "#9ca3af",
+                      cursor: loadingId === bookingDisplayId || !canCancel ? "not-allowed" : "pointer",
+                      fontWeight: 600,
                     }}
                   >
-                    {loadingId === key ? "Đang tạo..." : "Tạo đặt phòng"}
-                  </button>
-                  <button
-                    onClick={() => removeItem(key)}
-                    style={{
-                      padding: "8px 12px",
-                      borderRadius: 8,
-                      border: "1px solid #e5e7eb",
-                      background: "#fff",
-                      cursor: "pointer",
-                    }}
-                  >
-                    Xóa
+                    {loadingId === bookingDisplayId ? "Đang hủy..." : "Hủy đặt phòng"}
                   </button>
                 </div>
               </div>
@@ -201,25 +248,6 @@ const CartPage = () => {
           </div>
         )}
         {/* end items */}
-        {normalizedItems.length > 0 && (
-            <button
-              onClick={async () => {
-                // remove all
-                for (const it of normalizedItems) {
-                  await removeItem(it.cart_item_id || it.id);
-                }
-              }}
-              style={{
-                padding: "8px 12px",
-                borderRadius: 8,
-                border: "1px solid #e5e7eb",
-                background: "#fff",
-                cursor: "pointer",
-              }}
-            >
-              Xóa hết
-            </button>
-          )}
       </main>
       <Footer />
     </div>

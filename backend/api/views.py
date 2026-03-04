@@ -24,10 +24,11 @@ from django.contrib.auth.models import User
 from datetime import timedelta, date
 import json
 import uuid
+import re
 from django.utils import timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db.models import Sum, Count, Q, Value, DecimalField, IntegerField, Max, F, ExpressionWrapper
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, TruncDate, TruncWeek, TruncMonth, TruncYear, ExtractWeek, ExtractMonth, ExtractQuarter, ExtractYear
 from django.db import transaction
 from django.conf import settings
 
@@ -41,6 +42,7 @@ ADDON_MODEL_VERSION = "baseline-v1"
 ADDON_HOLD_MINUTES = 10
 ADDON_CACHE_SECONDS = 180
 _ADDON_ARTIFACTS = None
+USD_TO_VND_RATE = Decimal("25000")
 
 
 def _cleanup_expired_holds():
@@ -147,6 +149,33 @@ def _parse_date(value):
         return date.fromisoformat(value)
     except Exception:
         return None
+
+
+def _extract_amenity_surcharge_vnd(special_request):
+    raw = str(special_request or "")
+    if not raw:
+        return Decimal("0")
+    total = Decimal("0")
+    # Expected format from frontend: "Amenity name (30.000đ), ..."
+    for token in re.findall(r"\(([^)]*(?:đ|vnd)[^)]*)\)", raw, flags=re.IGNORECASE):
+        digits = "".join(ch for ch in str(token) if ch.isdigit())
+        if not digits:
+            continue
+        total += Decimal(digits)
+    return total
+
+
+def _convert_amount_currency(amount, from_currency, to_currency):
+    value = Decimal(amount or 0)
+    src = str(from_currency or "USD").upper()
+    dst = str(to_currency or "USD").upper()
+    if src == dst:
+        return value
+    if src == "VND" and dst == "USD":
+        return (value / USD_TO_VND_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if src == "USD" and dst == "VND":
+        return (value * USD_TO_VND_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return value
 
 
 def _load_addon_artifacts():
@@ -357,6 +386,15 @@ class BookingViewSet(viewsets.ModelViewSet):
             elif seasonal.price_multiplier is not None:
                 base_price = base_price * Decimal(seasonal.price_multiplier)
         total_price = (base_price + delta) * night_count
+        amenity_surcharge_vnd = _extract_amenity_surcharge_vnd(
+            serializer.validated_data.get('special_request')
+        )
+        if amenity_surcharge_vnd > 0:
+            total_price += _convert_amount_currency(
+                amenity_surcharge_vnd,
+                "VND",
+                serializer.validated_data.get('currency') or room_type.currency or "USD",
+            )
 
         guest_full_name = serializer.validated_data.get('guest_full_name') or self.request.user.get_full_name() or self.request.user.username
         guest_email = serializer.validated_data.get('guest_email') or self.request.user.email
@@ -405,6 +443,7 @@ class BookingViewSet(viewsets.ModelViewSet):
             except Exception:
                 continue
 
+        addon_total_in_booking_currency = Decimal("0")
         if booking_session_id:
             session = BookingSession.objects.filter(session_id=booking_session_id).first()
             if session:
@@ -418,12 +457,16 @@ class BookingViewSet(viewsets.ModelViewSet):
                     addon = hold.addon
                     qty = selected_map.get(hold.addon_id, hold.qty or 1)
                     unit_price = addon.price
+                    line_amount = Decimal(unit_price) * qty
                     BookingAddon.objects.create(
                         booking=booking,
                         addon=addon,
                         qty=qty,
                         unit_price=unit_price,
-                        amount=Decimal(unit_price) * qty,
+                        amount=line_amount,
+                    )
+                    addon_total_in_booking_currency += _convert_amount_currency(
+                        line_amount, addon.currency or "VND", booking.currency or "USD"
                     )
                 # Add any selected addons without holds
                 if selected_map:
@@ -434,12 +477,16 @@ class BookingViewSet(viewsets.ModelViewSet):
                         addon = Addon.objects.filter(pk=addon_id, is_active=True).first()
                         if not addon:
                             continue
+                        line_amount = Decimal(addon.price) * qty
                         BookingAddon.objects.create(
                             booking=booking,
                             addon=addon,
                             qty=qty,
                             unit_price=addon.price,
-                            amount=Decimal(addon.price) * qty,
+                            amount=line_amount,
+                        )
+                        addon_total_in_booking_currency += _convert_amount_currency(
+                            line_amount, addon.currency or "VND", booking.currency or "USD"
                         )
                 holds.delete()
                 AddonEvent.objects.create(
@@ -454,6 +501,9 @@ class BookingViewSet(viewsets.ModelViewSet):
                     num_children=booking.num_children,
                     payload={'booking_id': booking.booking_id},
                 )
+        if addon_total_in_booking_currency > 0:
+            booking.total_price = Decimal(booking.total_price or 0) + addon_total_in_booking_currency
+            booking.save(update_fields=['total_price'])
     
     @action(detail=False, methods=['get'])
     def my(self, request):
@@ -505,6 +555,7 @@ class BookingViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         user = self.request.user
         instance = self.get_object()
+        old_special_request = instance.special_request
         new_status = serializer.validated_data.get('status', instance.status)
 
         # User restrictions
@@ -535,6 +586,18 @@ class BookingViewSet(viewsets.ModelViewSet):
                 raise serializers.ValidationError({'room_id': 'Room not available'})
 
         instance = serializer.save()
+        if 'special_request' in serializer.validated_data:
+            old_vnd = _extract_amenity_surcharge_vnd(old_special_request)
+            new_vnd = _extract_amenity_surcharge_vnd(instance.special_request)
+            delta_vnd = new_vnd - old_vnd
+            if delta_vnd != 0:
+                delta_in_booking_currency = _convert_amount_currency(
+                    delta_vnd, "VND", instance.currency or "USD"
+                )
+                instance.total_price = Decimal(instance.total_price or 0) + delta_in_booking_currency
+                if instance.total_price < 0:
+                    instance.total_price = Decimal("0")
+                instance.save(update_fields=['total_price'])
         new_status = serializer.validated_data.get('status')
         # If a booking with a specific room is cancelled, free up the room
         if instance.room_id:
@@ -690,7 +753,15 @@ class AddonViewSet(viewsets.ReadOnlyModelViewSet):
             return Response(cached.data)
 
         candidate_ids = []
-        if artifacts:
+        cluster_id = None
+        is_cold_start = False
+        if user_id:
+            has_any_booking = Booking.objects.filter(user_id=user_id).exists()
+            if not has_any_booking:
+                cluster_id = 6
+                is_cold_start = True
+
+        if artifacts and not is_cold_start:
             session_events = AddonEvent.objects.filter(session_id=session_id).order_by("created_at")
             last_event = None
             if not selected_ids:
@@ -709,7 +780,7 @@ class AddonViewSet(viewsets.ReadOnlyModelViewSet):
             num_adults = int(request.query_params.get("num_adults") or (last_event.num_adults if last_event else 1))
             num_children = int(request.query_params.get("num_children") or (last_event.num_children if last_event else 0))
             guests_bucket = _guests_bucket(num_adults, num_children)
-            room_type = RoomType.objects.filter(id=room_type_id).first()
+            room_type = RoomType.objects.filter(room_type_id=room_type_id).first()
             price_band = _price_band_from_room_type(room_type)
 
             x_addon, x_context = build_feature_vectors(
@@ -721,6 +792,14 @@ class AddonViewSet(viewsets.ReadOnlyModelViewSet):
             )
             emb = embed_session(artifacts["model"], x_addon, x_context)
             cluster_id = assign_cluster(artifacts["centroids"], emb) if emb is not None else None
+            if user_id and artifacts.get("user_pref"):
+                forced_prefs = artifacts["user_pref"].get(str(user_id), {})
+                forced_cluster = forced_prefs.get("__cluster")
+                if forced_cluster is not None:
+                    try:
+                        cluster_id = int(forced_cluster)
+                    except (TypeError, ValueError):
+                        pass
             if cluster_id is not None:
                 key = f"{cluster_id}:{room_type_id}"
                 candidate_ids = artifacts["top_map"].get(key, [])
@@ -761,7 +840,11 @@ class AddonViewSet(viewsets.ReadOnlyModelViewSet):
         if user_id:
             if artifacts and artifacts.get("user_pref"):
                 prefs = artifacts["user_pref"].get(str(user_id), {})
-                user_pref_scores = {int(k): float(v) for k, v in prefs.items()}
+                user_pref_scores = {
+                    int(k): float(v)
+                    for k, v in prefs.items()
+                    if str(k).isdigit()
+                }
             else:
                 agg_status = ['confirmed', 'checked_in', 'completed']
                 prefs = (
@@ -792,7 +875,11 @@ class AddonViewSet(viewsets.ReadOnlyModelViewSet):
 
         result.sort(key=lambda x: (x.get('score') or 0), reverse=True)
 
-        data = {'recommendations': result}
+        data = {
+            'recommendations': result,
+            'cluster_id': cluster_id,
+            'is_cold_start': is_cold_start,
+        }
         AddonRecommendationCache.objects.create(
             cache_key=cache_key,
             model_version=model_version,
@@ -1296,6 +1383,261 @@ class AdminReportViewSet(viewsets.ViewSet):
             'revenue_by_month': revenue_by_month,
             'occupancy_rate_30d': occupancy_rate,
             'top_room_types': list(top_rooms),
+        })
+
+    @action(detail=False, methods=['get'], url_path='charts')
+    def charts(self, request):
+        if not _is_admin_user(request.user):
+            raise PermissionDenied("Admin access required")
+
+        grain = (request.query_params.get('grain') or 'month').lower()
+        if grain not in ['week', 'month', 'quarter', 'total']:
+            grain = 'month'
+        current_year = timezone.now().year
+        try:
+            year = int(request.query_params.get('year') or current_year)
+        except (TypeError, ValueError):
+            year = current_year
+        first_booking_date = Booking.objects.order_by('check_in_date').values_list('check_in_date', flat=True).first()
+        first_booking_year = first_booking_date.year if first_booking_date else current_year
+
+        def _max_period():
+            now = timezone.now().date()
+            if grain == 'week':
+                if year == now.year:
+                    return now.isocalendar().week
+                return 53
+            if grain == 'month':
+                if year == now.year:
+                    return now.month
+                return 12
+            if grain == 'quarter':
+                if year == now.year:
+                    return ((now.month - 1) // 3) + 1
+                return 4
+            return 1
+
+        def _period_label(num):
+            if grain == 'week':
+                return f"W{int(num):02d}/{year}"
+            if grain == 'month':
+                return f"{year}-{int(num):02d}"
+            if grain == 'quarter':
+                return f"Q{int(num)}/{year}"
+            return "Từ booking đầu tiên đến hiện tại"
+
+        revenue_status = ['confirmed', 'checked_in', 'completed']
+        revenue_base = Booking.objects.filter(status__in=revenue_status)
+        if grain == 'total':
+            revenue_rows = (
+                revenue_base
+                .annotate(period_num=ExtractYear('check_in_date'))
+                .values('period_num')
+                .annotate(
+                    revenue=Coalesce(
+                        Sum('total_price', output_field=DecimalField(max_digits=12, decimal_places=2)),
+                        Value(0, output_field=DecimalField(max_digits=12, decimal_places=2)),
+                        output_field=DecimalField(max_digits=12, decimal_places=2),
+                    )
+                )
+                .order_by('period_num')
+            )
+            revenue_map = {int(row['period_num']): float(row['revenue'] or 0) for row in revenue_rows if row.get('period_num')}
+            revenue_over_time = [
+                {'period': str(y), 'revenue': revenue_map.get(y, 0)}
+                for y in range(first_booking_year, current_year + 1)
+            ]
+        else:
+            revenue_base = revenue_base.filter(check_in_date__year=year)
+            if grain == 'week':
+                revenue_rows = (
+                    revenue_base
+                    .annotate(period_num=ExtractWeek('check_in_date'))
+                    .values('period_num')
+                    .annotate(
+                        revenue=Coalesce(
+                            Sum('total_price', output_field=DecimalField(max_digits=12, decimal_places=2)),
+                            Value(0, output_field=DecimalField(max_digits=12, decimal_places=2)),
+                            output_field=DecimalField(max_digits=12, decimal_places=2),
+                        )
+                    )
+                    .order_by('period_num')
+                )
+            elif grain == 'quarter':
+                revenue_rows = (
+                    revenue_base
+                    .annotate(period_num=ExtractQuarter('check_in_date'))
+                    .values('period_num')
+                    .annotate(
+                        revenue=Coalesce(
+                            Sum('total_price', output_field=DecimalField(max_digits=12, decimal_places=2)),
+                            Value(0, output_field=DecimalField(max_digits=12, decimal_places=2)),
+                            output_field=DecimalField(max_digits=12, decimal_places=2),
+                        )
+                    )
+                    .order_by('period_num')
+                )
+            else:
+                revenue_rows = (
+                    revenue_base
+                    .annotate(period_num=ExtractMonth('check_in_date'))
+                    .values('period_num')
+                    .annotate(
+                        revenue=Coalesce(
+                            Sum('total_price', output_field=DecimalField(max_digits=12, decimal_places=2)),
+                            Value(0, output_field=DecimalField(max_digits=12, decimal_places=2)),
+                            output_field=DecimalField(max_digits=12, decimal_places=2),
+                        )
+                    )
+                    .order_by('period_num')
+                )
+            revenue_map = {int(row['period_num']): float(row['revenue'] or 0) for row in revenue_rows if row.get('period_num')}
+            revenue_over_time = [
+                {'period': _period_label(idx), 'revenue': revenue_map.get(idx, 0)}
+                for idx in range(1, _max_period() + 1)
+            ]
+
+        booking_base = Booking.objects.all()
+        if grain == 'total':
+            booking_by_type_rows = (
+                booking_base
+                .values('room_type__name')
+                .annotate(booking_count=Count('booking_id'))
+                .order_by('room_type__name')
+            )
+            bookings_over_time_by_room_type = [
+                {
+                    'period': _period_label(1),
+                    'room_type': row.get('room_type__name') or 'Khac',
+                    'booking_count': int(row.get('booking_count') or 0),
+                }
+                for row in booking_by_type_rows
+            ]
+        else:
+            booking_base = booking_base.filter(check_in_date__year=year)
+            if grain == 'week':
+                booking_base = booking_base.annotate(period_num=ExtractWeek('check_in_date'))
+            elif grain == 'quarter':
+                booking_base = booking_base.annotate(period_num=ExtractQuarter('check_in_date'))
+            else:
+                booking_base = booking_base.annotate(period_num=ExtractMonth('check_in_date'))
+            booking_by_type_rows = (
+                booking_base
+                .values('period_num', 'room_type__name')
+                .annotate(booking_count=Count('booking_id'))
+                .order_by('period_num', 'room_type__name')
+            )
+            bookings_over_time_by_room_type = [
+                {
+                    'period': _period_label(int(row['period_num'] or 0)),
+                    'room_type': row.get('room_type__name') or 'Khac',
+                    'booking_count': int(row.get('booking_count') or 0),
+                }
+                for row in booking_by_type_rows if row.get('period_num')
+            ]
+
+        booking_scope = Booking.objects.all()
+        if grain != 'total':
+            booking_scope = booking_scope.filter(check_in_date__year=year)
+        total_bookings = booking_scope.count() or 1
+        addon_usage_rows = (
+            BookingAddon.objects
+            .filter(booking__in=booking_scope)
+            .values('addon__name')
+            .annotate(usage_count=Coalesce(Sum('qty'), Value(0)))
+            .order_by('-usage_count', 'addon__name')[:20]
+        )
+        addon_usage = []
+        for row in addon_usage_rows:
+            usage_count = int(row.get('usage_count') or 0)
+            addon_usage.append({
+                'addon': row.get('addon__name') or 'Dich vu',
+                'usage_count': usage_count,
+                'usage_rate': round((usage_count / total_bookings) * 100, 2),
+            })
+
+        cancel_base = Booking.objects.all()
+        if grain == 'total':
+            cancel_rows = (
+                cancel_base
+                .values()
+                .annotate(
+                    period_num=Value(1, output_field=IntegerField()),
+                    cancelled_count=Count('booking_id', filter=Q(status='cancelled')),
+                    total_count=Count('booking_id'),
+                )
+            )
+        else:
+            cancel_base = cancel_base.filter(created_at__year=year)
+            if grain == 'week':
+                cancel_base = cancel_base.annotate(period_num=ExtractWeek('created_at'))
+            elif grain == 'quarter':
+                cancel_base = cancel_base.annotate(period_num=ExtractQuarter('created_at'))
+            else:
+                cancel_base = cancel_base.annotate(period_num=ExtractMonth('created_at'))
+            cancel_rows = (
+                cancel_base
+                .values('period_num')
+                .annotate(
+                    cancelled_count=Count('booking_id', filter=Q(status='cancelled')),
+                    total_count=Count('booking_id'),
+                )
+                .order_by('period_num')
+            )
+        cancellations_over_time = []
+        for row in cancel_rows:
+            total_count = int(row.get('total_count') or 0)
+            cancelled_count = int(row.get('cancelled_count') or 0)
+            cancel_rate = round((cancelled_count / total_count) * 100, 2) if total_count else 0
+            cancellations_over_time.append({
+                'period': _period_label(int(row.get('period_num') or 1)),
+                'cancelled_count': cancelled_count,
+                'total_bookings': total_count,
+                'cancel_rate': cancel_rate,
+            })
+
+        session_scope = BookingSession.objects.all()
+        event_scope = AddonEvent.objects.all()
+        if grain != 'total':
+            session_scope = session_scope.filter(created_at__year=year)
+            event_scope = event_scope.filter(created_at__year=year)
+
+        visits = session_scope.count()
+        room_view_events = event_scope.filter(event_type='addon_view').count()
+        checkout_events = event_scope.filter(event_type='booking_confirm').count()
+        search_events = event_scope.filter(event_type='addon_select').count()
+
+        durations = []
+        for s in session_scope.only('created_at', 'updated_at'):
+            if not s.created_at or not s.updated_at:
+                continue
+            delta = (s.updated_at - s.created_at).total_seconds()
+            if delta >= 0:
+                durations.append(delta)
+        avg_seconds = (sum(durations) / len(durations)) if durations else 0
+
+        customer_behavior = [
+            {'metric': 'Luot truy cap website', 'value': int(visits)},
+            {'metric': 'Luot xem phong', 'value': int(room_view_events)},
+            {'metric': 'Luot thao tac tim kiem/chon phong', 'value': int(search_events)},
+            {'metric': 'Luot vao trang thanh toan', 'value': int(checkout_events)},
+            {'metric': 'Thoi gian trung binh phien (phut)', 'value': round(avg_seconds / 60, 2)},
+        ]
+
+        return Response({
+            'grain': grain,
+            'year': year,
+            'first_booking_year': first_booking_year,
+            'current_year': current_year,
+            'revenue_over_time': revenue_over_time,
+            'bookings_over_time_by_room_type': bookings_over_time_by_room_type,
+            'addon_usage': addon_usage,
+            'cancellations_over_time': cancellations_over_time,
+            'customer_behavior': customer_behavior,
+            'notes': [
+                'Du lieu hanh vi duoc suy ra tu BookingSession + AddonEvent hien co.',
+                'Neu can theo doi page view chi tiet, can bo sung su kien front-end.',
+            ],
         })
 
 

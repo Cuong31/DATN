@@ -35,20 +35,19 @@ const RoomCard = ({
     "phụ thu thêm";
 
   const handleBookNow = () => {
+    const bookingUrl = `/booking?roomId=${roomTypeId}${
+      roomInstanceId ? `&room=${roomInstanceId}` : ""
+    }&name=${encodeURIComponent(room.name)}&price=${displayPrice}`;
     const loggedIn = authenticated || isAuthenticated();
     if (!loggedIn) {
-      router.push("/login");
+      router.push(`/login?redirect=${encodeURIComponent(bookingUrl)}`);
       return;
     }
     if (onBook) {
       onBook();
       return;
     }
-    router.push(
-      `/booking?roomId=${roomTypeId}${
-        roomInstanceId ? `&room=${roomInstanceId}` : ""
-      }&name=${encodeURIComponent(room.name)}&price=${displayPrice}`
-    );
+    router.push(bookingUrl);
   };
 
   const handleViewRooms = () => {

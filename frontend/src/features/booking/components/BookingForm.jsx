@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import { createBooking } from "../../../lib/api/bookings";
-import { formatRoomPrice } from "../../../lib/utils/pricing";
+import { convertToVnd, formatRoomPrice, formatVnd } from "../../../lib/utils/pricing";
 import AmenitiesSelector from "./AmenitiesSelector";
 import { addCartItem } from "../../../lib/api/cart";
 
@@ -20,12 +20,16 @@ const BookingForm = ({
   onFormStateChange,
   onBeforeSubmit,
   submitSignal,
+  canOpenServiceSuggestions = false,
+  personalizedAmenitySuggestions = [],
 }) => {
   const router = useRouter();
   const { user, authenticated } = useAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const roomInstanceId = useSearchParams().get("room"); // optional selected room
+  const [suggestionNotice, setSuggestionNotice] = useState("");
+  const searchParams = useSearchParams();
+  const roomInstanceId = searchParams.get("room"); // optional selected room
   const [formData, setFormData] = useState({
     full_name: user?.full_name || "",
     email: user?.email || "",
@@ -38,7 +42,24 @@ const BookingForm = ({
 
   const rawPrice = room?.price_with_delta ?? room?.base_price ?? room?.price;
   const priceValue = Number(rawPrice);
-  const priceLabel = formatRoomPrice(priceValue, room?.currency);
+  const baseRoomPriceVnd = convertToVnd(priceValue, room?.currency) || 0;
+
+  const amenityPriceMap = React.useMemo(() => {
+    // Randomize once per page render and keep stable while user is booking.
+    const presetPrices = [30000, 40000, 50000];
+    const map = {};
+    (amenityOptions || []).forEach((name) => {
+      const amount = presetPrices[Math.floor(Math.random() * presetPrices.length)];
+      map[name] = amount;
+    });
+    return map;
+  }, [amenityOptions]);
+
+  const selectedAmenityTotalVnd = (formData.amenities || []).reduce(
+    (sum, item) => sum + Number(amenityPriceMap[item] || 0),
+    0
+  );
+  const totalWithAmenitiesVnd = baseRoomPriceVnd + selectedAmenityTotalVnd;
 
   const handleChange = (e) => {
     const next = {
@@ -67,9 +88,10 @@ const BookingForm = ({
     onFormStateChange({
       isComplete: Boolean(isComplete),
       hasAmenitySelection: (formData.amenities || []).length > 0,
+      amenityTotalVnd: selectedAmenityTotalVnd,
       data: formData,
     });
-  }, [formData, onFormStateChange]);
+  }, [formData, onFormStateChange, selectedAmenityTotalVnd]);
 
   const submitBooking = async () => {
     setError(null);
@@ -78,7 +100,10 @@ const BookingForm = ({
     if (!authenticated) {
       setError("Vui lòng đăng nhập để đặt phòng");
       setLoading(false);
-      router.push("/login");
+      const currentBookingPath = `/booking${
+        searchParams.toString() ? `?${searchParams.toString()}` : ""
+      }`;
+      router.push(`/login?redirect=${encodeURIComponent(currentBookingPath)}`);
       return;
     }
 
@@ -99,7 +124,9 @@ const BookingForm = ({
       num_adults: parseInt(formData.guests, 10),
       num_children: 0,
       special_request: formData.amenities.length
-        ? `Amenities requested: ${formData.amenities.join(", ")}`
+        ? `Amenities requested: ${formData.amenities
+            .map((a) => `${a} (${formatVnd(amenityPriceMap[a] || 0)})`)
+            .join(", ")}`
         : "",
       currency: 'USD',
       booking_session_id: bookingSessionId || undefined,
@@ -146,6 +173,19 @@ const BookingForm = ({
     await submitBooking();
   };
 
+  const handleApplySuggestions = () => {
+    if (!canOpenServiceSuggestions) return;
+    if (!Array.isArray(personalizedAmenitySuggestions) || personalizedAmenitySuggestions.length === 0) {
+      setSuggestionNotice("Chưa có dữ liệu gợi ý hoặc hệ thống đang tải gợi ý dịch vụ.");
+      return;
+    }
+    setFormData((prev) => {
+      const merged = Array.from(new Set([...(prev.amenities || []), ...personalizedAmenitySuggestions]));
+      return { ...prev, amenities: merged };
+    });
+    setSuggestionNotice(`Đã tự chọn: ${personalizedAmenitySuggestions.join(", ")}`);
+  };
+
   const lastSignalRef = useRef(null);
   useEffect(() => {
     if (!submitSignal) return;
@@ -166,9 +206,12 @@ const BookingForm = ({
       {/* Form content */}
       <div className="booking-form-inner">
         <h3 className="booking-section-title">Thông tin khách</h3>
+        <p className="booking-section-subtitle">
+          Vui lòng điền đầy đủ thông tin để hệ thống giữ phòng chính xác cho bạn.
+        </p>
 
         {error && (
-          <div style={{ color: "red", marginBottom: "15px", padding: "10px", background: "#ffe6e6", borderRadius: "4px" }}>
+          <div className="booking-error-alert">
             {error}
           </div>
         )}
@@ -184,64 +227,74 @@ const BookingForm = ({
               className="booking-input booking-input-full"
               value={formData.full_name}
               onChange={handleChange}
+              placeholder="Nguyễn Văn A"
+              autoComplete="name"
               required
             />
           </div>
 
-          <div className="booking-field">
-            <label className="booking-label">
-              Email<span className="booking-label-required">*</span>
-            </label>
-            <input
-              type="email"
-              name="email"
-              className="booking-input booking-input-full"
-              value={formData.email}
-              onChange={handleChange}
-              required
-            />
+          <div className="booking-grid-2">
+            <div className="booking-field">
+              <label className="booking-label">
+                Email<span className="booking-label-required">*</span>
+              </label>
+              <input
+                type="email"
+                name="email"
+                className="booking-input booking-input-full"
+                value={formData.email}
+                onChange={handleChange}
+                placeholder="email@example.com"
+                autoComplete="email"
+                required
+              />
+            </div>
+
+            <div className="booking-field">
+              <label className="booking-label">
+                Số điện thoại<span className="booking-label-required">*</span>
+              </label>
+              <input
+                type="tel"
+                name="phone"
+                className="booking-input booking-input-full"
+                value={formData.phone}
+                onChange={handleChange}
+                placeholder="09xxxxxxxx"
+                autoComplete="tel"
+                required
+              />
+            </div>
           </div>
 
-          <div className="booking-field">
-            <label className="booking-label">
-              Số điện thoại<span className="booking-label-required">*</span>
-            </label>
-            <input
-              type="tel"
-              name="phone"
-              className="booking-input booking-input-full"
-              value={formData.phone}
-              onChange={handleChange}
-              required
-            />
-          </div>
+          <div className="booking-grid-2">
+            <div className="booking-field">
+              <label className="booking-label">
+                Ngày nhận phòng<span className="booking-label-required">*</span>
+              </label>
+              <input
+                type="date"
+                name="check_in"
+                className="booking-input booking-input-full"
+                value={formData.check_in}
+                onChange={handleChange}
+                required
+              />
+            </div>
 
-          <div className="booking-field">
-            <label className="booking-label">
-              Ngày nhận phòng<span className="booking-label-required">*</span>
-            </label>
-            <input
-              type="date"
-              name="check_in"
-              className="booking-input booking-input-full"
-              value={formData.check_in}
-              onChange={handleChange}
-              required
-            />
-          </div>
-
-          <div className="booking-field">
-            <label className="booking-label">
-              Ngày trả phòng<span className="booking-label-required">*</span>
-            </label>
-            <input
-              type="date"
-              name="check_out"
-              className="booking-input booking-input-full"
-              value={formData.check_out}
-              onChange={handleChange}
-              required
-            />
+            <div className="booking-field">
+              <label className="booking-label">
+                Ngày trả phòng<span className="booking-label-required">*</span>
+              </label>
+              <input
+                type="date"
+                name="check_out"
+                className="booking-input booking-input-full"
+                value={formData.check_out}
+                onChange={handleChange}
+                required
+              />
+            </div>
           </div>
 
           <div className="booking-field">
@@ -259,52 +312,74 @@ const BookingForm = ({
               required
             />
             {room?.max_adults && (
-              <div style={{ color: "#6b7280", fontSize: 12, marginTop: 4 }}>
+              <div className="booking-helper-text">
                 Tối đa {room.max_adults} khách/phòng
               </div>
             )}
           </div>
-        <div className="booking-field">
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-            <label className="booking-label" style={{ margin: 0 }}>
-              Chọn tiện ích thêm
-            </label>
-            <span style={{ color: "#6b7280", fontSize: 12 }}>
-              Không trùng tiện ích phòng
-            </span>
-          </div>
-          <AmenitiesSelector
-            amenities={amenityOptions}
-            selected={formData.amenities}
-            loading={amenityLoading}
-            onChange={(next) =>
-              setFormData((f) => ({
-                ...f,
-                amenities: next,
-              }))
-            }
-            />
+
+          <div className="booking-field">
+            <div className="booking-field-header">
+              <label className="booking-label booking-label-inline">
+                Chọn tiện ích thêm
+              </label>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                <span className="booking-helper-text">
+                  Không trùng tiện ích phòng
+                </span>
+                <button
+                  type="button"
+                  onClick={handleApplySuggestions}
+                  disabled={!canOpenServiceSuggestions}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: 8,
+                    border: "1px solid #2563eb",
+                    background: canOpenServiceSuggestions ? "#eff6ff" : "#f3f4f6",
+                    color: canOpenServiceSuggestions ? "#1d4ed8" : "#9ca3af",
+                    cursor: canOpenServiceSuggestions ? "pointer" : "not-allowed",
+                    fontSize: 12,
+                    fontWeight: 600,
+                  }}
+                >
+                  Gợi ý dịch vụ
+                </button>
+              </div>
+            </div>
+            <AmenitiesSelector
+              amenities={amenityOptions}
+              selected={formData.amenities}
+              amenityPriceMap={amenityPriceMap}
+              loading={amenityLoading}
+              onChange={(next) =>
+                setFormData((f) => ({
+                  ...f,
+                  amenities: next,
+                }))
+              }
+              />
+            <div className="booking-helper-text" style={{ marginTop: 4 }}>
+              Phụ phí tiện ích đã chọn: <strong>{formatVnd(selectedAmenityTotalVnd)}</strong>
+            </div>
+            <div className="booking-helper-text">
+              Tạm tính sau tiện ích: <strong>{formatVnd(totalWithAmenitiesVnd)}</strong>
+            </div>
+            {suggestionNotice ? (
+              <div className="booking-helper-text" style={{ marginTop: 6 }}>
+                {suggestionNotice}
+              </div>
+            ) : null}
           </div>
 
-          <div className="booking-field" style={{ marginTop: "20px" }}>
+          <div className="booking-field booking-submit-wrap">
             <button
               type="submit"
-              className="booking-input booking-input-full"
-              style={{
-                background: "#2563eb",
-                color: "white",
-                border: "none",
-                padding: "12px",
-                borderRadius: "6px",
-                cursor: loading ? "not-allowed" : "pointer",
-                fontSize: "16px",
-                fontWeight: "600",
-              }}
+              className="booking-submit-btn booking-input-full"
               disabled={loading}
             >
               {loading
                 ? "Đang xử lý..."
-                : `Tiếp tục đến chi tiết lưu trú · ${priceLabel}`}
+                : `Tiếp tục đến chi tiết lưu trú · ${formatVnd(totalWithAmenitiesVnd)}`}
             </button>
           </div>
         </form>

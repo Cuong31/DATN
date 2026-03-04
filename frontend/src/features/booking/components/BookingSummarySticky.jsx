@@ -1,8 +1,16 @@
 "use client";
 import React, { useMemo } from "react";
-import { computeDisplayPrice, computeTotal, formatRoomPrice } from "../../../lib/utils/pricing";
+import { computeDisplayPrice, computeTotal, convertToVnd, formatRoomPrice, formatVnd } from "../../../lib/utils/pricing";
 
-const BookingSummarySticky = ({ room, checkIn, checkOut, guests }) => {
+const BookingSummarySticky = ({
+  room,
+  checkIn,
+  checkOut,
+  guests,
+  totalPrice = null,
+  currency: currencyOverride = null,
+  amenitySurchargeVnd = 0,
+}) => {
   const nights = useMemo(() => {
     if (!checkIn || !checkOut) return 1;
     const start = new Date(checkIn);
@@ -13,65 +21,37 @@ const BookingSummarySticky = ({ room, checkIn, checkOut, guests }) => {
 
   const pricePerNight = computeDisplayPrice(room);
   const total = computeTotal({ pricePerNight, nights, fees: 0 });
-  const currency = room?.currency || "USD";
+  const currency = currencyOverride || room?.currency || "USD";
+  const fallbackTotalVnd = (convertToVnd(total || 0, currency) || 0) + Number(amenitySurchargeVnd || 0);
+  const displayTotal = totalPrice != null ? formatRoomPrice(totalPrice, currency) : formatVnd(fallbackTotalVnd);
 
   return (
-    <aside
-      style={{
-        position: "sticky",
-        top: 80,
-        alignSelf: "start",
-        padding: 16,
-        border: "1px solid #e5e7eb",
-        borderRadius: 12,
-        background: "#fff",
-        boxShadow: "0 10px 30px rgba(0,0,0,0.05)",
-        minWidth: 280,
-      }}
-    >
-      <h4 style={{ marginBottom: 8, fontSize: 16, fontWeight: 700 }}>
-        Tóm tắt giá
-      </h4>
-      <div style={{ fontWeight: 600 }}>{room?.name || "Phòng"}</div>
-      <div style={{ color: "#4b5563", marginTop: 4 }}>
+    <aside className="stay-summary-sticky">
+      <h4 className="stay-summary-title">Tóm tắt giá</h4>
+      <div className="stay-summary-room">{room?.name || "Phòng"}</div>
+      <div className="stay-summary-meta">
         👤 {guests || room?.max_adults || 2} khách
       </div>
-      <div style={{ color: "#4b5563", marginTop: 4 }}>
+      <div className="stay-summary-meta">
         {checkIn || "--"} → {checkOut || "--"} ({nights} đêm)
       </div>
-      <div
-        style={{
-          marginTop: 12,
-          display: "flex",
-          justifyContent: "space-between",
-          fontWeight: 600,
-        }}
-      >
+      <div className="stay-summary-row stay-summary-row-strong">
         <span>Giá/đêm</span>
         <span>{formatRoomPrice(pricePerNight, currency)}</span>
       </div>
-      <div
-        style={{
-          marginTop: 8,
-          display: "flex",
-          justifyContent: "space-between",
-        }}
-      >
+      <div className="stay-summary-row">
         <span>Số đêm</span>
         <span>{nights}</span>
       </div>
-      <div
-        style={{
-          marginTop: 12,
-          borderTop: "1px solid #e5e7eb",
-          paddingTop: 12,
-          display: "flex",
-          justifyContent: "space-between",
-          fontWeight: 700,
-        }}
-      >
+      {Number(amenitySurchargeVnd || 0) > 0 && (
+        <div className="stay-summary-row">
+          <span>Tiện ích thêm</span>
+          <span>+{formatVnd(amenitySurchargeVnd)}</span>
+        </div>
+      )}
+      <div className="stay-summary-row stay-summary-total">
         <span>Tổng</span>
-        <span>{formatRoomPrice(total, currency)}</span>
+        <span>{displayTotal}</span>
       </div>
     </aside>
   );

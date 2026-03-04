@@ -40,7 +40,12 @@ const emptyRoom = {
 
 const VIEW_MODES = ["Chỉnh sửa", "Thống kê"];
 const EDIT_TABS = ["Hệ thống & Users", "Phòng & Giá", "Đặt phòng"];
-const STATS_TABS = ["Tổng quan", "Báo cáo", "Dịch vụ"];
+const STATS_TABS = [
+  "Doanh thu theo thời gian",
+  "Số lượng đặt phòng",
+  "Tỷ lệ dùng dịch vụ bổ sung",
+  "Phân tích hành vi khách hàng",
+];
 
 const chartColors = [
   "#2563eb",
@@ -353,21 +358,80 @@ const HorizontalBarChart = ({ data }) => {
   );
 };
 
-const BarChart = ({ data, height = 140 }) => {
+const BarChart = ({
+  data,
+  height = 140,
+  showScale = false,
+  scaleTicks = 5,
+  valueFormatter = (v) => String(v),
+  minWidthPx = 0,
+}) => {
   const max = Math.max(...data.map((d) => Number(d.value) || 0), 1);
-  const barWidth = data.length > 0 ? 100 / data.length : 100;
+  const plotLeft = showScale ? 14 : 2;
+  const plotRight = 98;
+  const plotWidth = Math.max(plotRight - plotLeft, 1);
+  const barWidth = data.length > 0 ? plotWidth / data.length : plotWidth;
   const barGap = Math.min(2.5, barWidth * 0.2);
+  const tickCount = Math.max(Number(scaleTicks) || 5, 2);
+  const niceStep = (value) => {
+    if (!value || value <= 0) return 1;
+    const exponent = Math.floor(Math.log10(value));
+    const fraction = value / 10 ** exponent;
+    let niceFraction = 1;
+    if (fraction <= 1) niceFraction = 1;
+    else if (fraction <= 2) niceFraction = 2;
+    else if (fraction <= 5) niceFraction = 5;
+    else niceFraction = 10;
+    return niceFraction * 10 ** exponent;
+  };
+  const roundedStep = niceStep(max / (tickCount - 1));
+  const roundedMax = Math.max(roundedStep * (tickCount - 1), Math.ceil(max / roundedStep) * roundedStep);
+  const tickValues = Array.from({ length: tickCount }, (_, i) => {
+    const level = tickCount - 1 - i;
+    const value = level * roundedStep;
+    return {
+      value,
+      y: 10 + (i * 80) / (tickCount - 1),
+    };
+  });
   return (
     <div>
-      <svg viewBox="0 0 100 100" width="100%" height={height}>
+      <div style={{ overflowX: minWidthPx > 0 ? "auto" : "visible" }}>
+        <svg
+          viewBox="0 0 100 100"
+          width="100%"
+          height={height}
+          style={{ minWidth: minWidthPx > 0 ? `${minWidthPx}px` : undefined, display: "block" }}
+        >
+        {showScale &&
+          tickValues.map((t, idx) => (
+            <g key={`tick-${idx}`}>
+              <line
+                x1={plotLeft}
+                y1={t.y}
+                x2={plotRight}
+                y2={t.y}
+                stroke={idx === tickValues.length - 1 ? "#d1d5db" : "#e5e7eb"}
+                strokeWidth="0.8"
+              />
+              <text
+                x={plotLeft - 1}
+                y={t.y - 0.7}
+                fontSize="2.6"
+                fill="#6b7280"
+                textAnchor="end"
+              >
+                {valueFormatter(t.value)}
+              </text>
+            </g>
+          ))}
         {data.map((d, idx) => {
           const value = Number(d.value) || 0;
-          const h = (value / max) * 80;
-          const x = idx * barWidth + barGap / 2;
+          const h = (value / roundedMax) * 80;
+          const x = plotLeft + idx * barWidth + barGap / 2;
           const y = 90 - h;
           const w = Math.max(barWidth - barGap, 0.8);
           const label = String(d.label || "");
-          const shortLabel = label.length > 10 ? `${label.slice(0, 10)}...` : label;
           return (
             <g key={`${d.label}-${idx}`}>
               <rect
@@ -383,8 +447,9 @@ const BarChart = ({ data, height = 140 }) => {
             </g>
           );
         })}
-        <line x1="2" y1="90" x2="98" y2="90" stroke="#e5e7eb" strokeWidth="1" />
-      </svg>
+        <line x1={plotLeft} y1="90" x2={plotRight} y2="90" stroke="#d1d5db" strokeWidth="1" />
+        </svg>
+      </div>
       <div style={{ display: "grid", gap: 6 }}>
         {data.map((d, idx) => (
           <div key={`${d.label}-bar-${idx}`} style={{ display: "flex", gap: 8, fontSize: 13 }}>
@@ -398,7 +463,7 @@ const BarChart = ({ data, height = 140 }) => {
               }}
             />
             <span style={{ flex: 1, color: "#4b5563" }}>{d.label}</span>
-            <strong>{d.value}</strong>
+            <strong>{valueFormatter(Number(d.value) || 0)}</strong>
           </div>
         ))}
       </div>
@@ -406,8 +471,24 @@ const BarChart = ({ data, height = 140 }) => {
   );
 };
 
-const LineChart = ({ data, height = 140 }) => {
+const LineChart = ({
+  data,
+  height = 140,
+  valueFormatter = (v) => String(v),
+  showScale = false,
+  scaleTicks = 5,
+  showPointLabels = false,
+}) => {
   const max = Math.max(...data.map((d) => Number(d.value) || 0), 1);
+  const tickCount = Math.max(Number(scaleTicks) || 5, 2);
+  const tickValues = Array.from({ length: tickCount }, (_, i) => {
+    const ratio = (tickCount - 1 - i) / (tickCount - 1);
+    const value = Math.round(max * ratio);
+    return {
+      value,
+      y: 10 + (i * 80) / (tickCount - 1),
+    };
+  });
   const points = data
     .map((d, idx) => {
       const x = data.length > 1 ? (idx / (data.length - 1)) * 96 + 2 : 50;
@@ -418,6 +499,28 @@ const LineChart = ({ data, height = 140 }) => {
   return (
     <div>
       <svg viewBox="0 0 100 100" width="100%" height={height}>
+        {showScale &&
+          tickValues.map((t, idx) => (
+            <g key={`line-tick-${idx}`}>
+              <line
+                x1="2"
+                y1={t.y}
+                x2="98"
+                y2={t.y}
+                stroke={idx === tickValues.length - 1 ? "#d1d5db" : "#e5e7eb"}
+                strokeWidth="0.8"
+              />
+              <text
+                x="1"
+                y={t.y - 0.7}
+                fontSize="2.6"
+                fill="#6b7280"
+                textAnchor="start"
+              >
+                {valueFormatter(t.value)}
+              </text>
+            </g>
+          ))}
         <polyline
           fill="none"
           stroke="#2563eb"
@@ -428,7 +531,20 @@ const LineChart = ({ data, height = 140 }) => {
           const x = data.length > 1 ? (idx / (data.length - 1)) * 96 + 2 : 50;
           const y = 90 - ((Number(d.value) || 0) / max) * 80;
           return (
-            <circle key={`${d.label}-${idx}`} cx={x} cy={y} r="2.5" fill="#2563eb" />
+            <g key={`${d.label}-${idx}`}>
+              <circle cx={x} cy={y} r="2.5" fill="#2563eb" />
+              {showPointLabels && (
+                <text
+                  x={x}
+                  y={Math.max(7, y - 3)}
+                  fontSize="2.5"
+                  fill="#1f2937"
+                  textAnchor="middle"
+                >
+                  {Math.round(Number(d.value) || 0)}
+                </text>
+              )}
+            </g>
           );
         })}
         <line x1="2" y1="90" x2="98" y2="90" stroke="#e5e7eb" strokeWidth="1" />
@@ -437,7 +553,7 @@ const LineChart = ({ data, height = 140 }) => {
         {data.map((d, idx) => (
           <div key={`${d.label}-line-${idx}`} style={{ display: "flex", gap: 8, fontSize: 12 }}>
             <span style={{ flex: 1, color: "#4b5563" }}>{d.label}</span>
-            <strong>{formatRoomPrice(Number(d.value || 0), "USD")}</strong>
+            <strong>{valueFormatter(Number(d.value || 0))}</strong>
           </div>
         ))}
       </div>
@@ -505,6 +621,20 @@ const AdminDashboard = () => {
     const start = `${startDate.getFullYear()}-${String(startDate.getMonth() + 1).padStart(2, "0")}`;
     return { start, end };
   });
+  const [statsGrain, setStatsGrain] = useState("month");
+  const [statsYear, setStatsYear] = useState(new Date().getFullYear());
+  const [chartStats, setChartStats] = useState({
+    revenue_over_time: [],
+    bookings_over_time_by_room_type: [],
+    addon_usage: [],
+    cancellations_over_time: [],
+    customer_behavior: [],
+    notes: [],
+    first_booking_year: new Date().getFullYear(),
+    current_year: new Date().getFullYear(),
+  });
+  const [chartStatsLoading, setChartStatsLoading] = useState(false);
+  const [chartStatsError, setChartStatsError] = useState(null);
   const filteredUsers = useMemo(() => {
     if (userRoleFilter === "all") return users;
     return users.filter((u) => (u.role || "customer") === userRoleFilter);
@@ -655,6 +785,27 @@ const AdminDashboard = () => {
     setSeasonalLoading(false);
   };
 
+  const fetchChartStats = async (grain = statsGrain, year = statsYear) => {
+    setChartStatsLoading(true);
+    try {
+      const response = await apiClient.get(`/admin-reports/charts/?grain=${grain}&year=${year}`);
+      setChartStats({
+        revenue_over_time: response.data?.revenue_over_time || [],
+        bookings_over_time_by_room_type: response.data?.bookings_over_time_by_room_type || [],
+        addon_usage: response.data?.addon_usage || [],
+        cancellations_over_time: response.data?.cancellations_over_time || [],
+        customer_behavior: response.data?.customer_behavior || [],
+        notes: response.data?.notes || [],
+        first_booking_year: Number(response.data?.first_booking_year) || new Date().getFullYear(),
+        current_year: Number(response.data?.current_year) || new Date().getFullYear(),
+      });
+      setChartStatsError(null);
+    } catch (err) {
+      setChartStatsError(err.response?.data || err.message);
+    }
+    setChartStatsLoading(false);
+  };
+
   const handleSeasonalSubmit = async (e) => {
     e.preventDefault();
     try {
@@ -713,7 +864,13 @@ const AdminDashboard = () => {
     fetchCustomerStats();
     fetchUsers();
     fetchSeasonalPricing();
+    fetchChartStats("month", new Date().getFullYear());
   }, []);
+
+  useEffect(() => {
+    if (viewMode !== "Thống kê") return;
+    fetchChartStats(statsGrain, statsYear);
+  }, [viewMode, statsGrain, statsYear]);
 
   const filteredRoomStats = useMemo(() => {
     if (!Array.isArray(roomStats) || roomStats.length === 0) return [];
@@ -932,6 +1089,23 @@ const AdminDashboard = () => {
       return idb - ida; // newest first
     });
   }, [bookings]);
+  const availableStatsYears = useMemo(() => {
+    const years = [];
+    const nowYear = new Date().getFullYear();
+    const minYear = Number(chartStats.first_booking_year) || nowYear;
+    const current = Number(chartStats.current_year) || nowYear;
+    for (let y = current; y >= minYear; y -= 1) {
+      years.push(y);
+    }
+    return years;
+  }, [chartStats.first_booking_year, chartStats.current_year]);
+
+  useEffect(() => {
+    if (!availableStatsYears.length) return;
+    if (!availableStatsYears.includes(Number(statsYear))) {
+      setStatsYear(availableStatsYears[0]);
+    }
+  }, [availableStatsYears, statsYear]);
 
   const displayBookings = useMemo(() => {
     if (showAllBookings) return sortedBookings;
@@ -1159,6 +1333,125 @@ const AdminDashboard = () => {
     return Math.round((occupied / total) * 100);
   }, [roomItems]);
 
+  const revenueTimeChartData = useMemo(() => {
+    const source = Array.isArray(chartStats.revenue_over_time) ? chartStats.revenue_over_time : [];
+    const values = source.map((x) => Number(x.revenue) || 0);
+    const min = values.length ? Math.min(...values) : 0;
+    const max = values.length ? Math.max(...values) : 0;
+    return source.map((item) => {
+      const value = Number(item.revenue) || 0;
+      const ratio = max > min ? (value - min) / (max - min) : 1;
+      const color = ratio > 0.66 ? "#16a34a" : ratio > 0.33 ? "#f59e0b" : "#ef4444";
+      return {
+        label: item.period || "--",
+        value,
+        color,
+      };
+    });
+  }, [chartStats]);
+
+  const bookingCountChartData = useMemo(() => {
+    const source = Array.isArray(chartStats.bookings_over_time_by_room_type)
+      ? chartStats.bookings_over_time_by_room_type
+      : [];
+    return source.slice(0, 30).map((item, idx) => ({
+      label: `${item.period || "--"} · ${item.room_type || "Loại phòng"}`,
+      value: Number(item.booking_count) || 0,
+      color: chartColors[idx % chartColors.length],
+    }));
+  }, [chartStats]);
+  const bookingTrendByPeriodData = useMemo(() => {
+    const source = Array.isArray(chartStats.bookings_over_time_by_room_type)
+      ? chartStats.bookings_over_time_by_room_type
+      : [];
+    const map = new Map();
+    source.forEach((item) => {
+      const key = item.period || "--";
+      map.set(key, (map.get(key) || 0) + (Number(item.booking_count) || 0));
+    });
+    return Array.from(map.entries()).map(([label, value], idx) => ({
+      label,
+      value,
+      color: chartColors[idx % chartColors.length],
+    }));
+  }, [chartStats]);
+  const bookingByRoomTypeData = useMemo(() => {
+    const source = Array.isArray(chartStats.bookings_over_time_by_room_type)
+      ? chartStats.bookings_over_time_by_room_type
+      : [];
+    const map = new Map();
+    source.forEach((item) => {
+      const key = item.room_type || "Khác";
+      map.set(key, (map.get(key) || 0) + (Number(item.booking_count) || 0));
+    });
+    return Array.from(map.entries())
+      .map(([label, value], idx) => ({
+        label,
+        value,
+        color: chartColors[idx % chartColors.length],
+      }))
+      .sort((a, b) => b.value - a.value);
+  }, [chartStats]);
+
+  const addonUsageChartData = useMemo(() => {
+    const source = Array.isArray(chartStats.addon_usage) ? chartStats.addon_usage : [];
+    return source.slice(0, 12).map((item, idx) => ({
+      label: `${item.addon || "Dịch vụ"} (${Number(item.usage_count) || 0} lượt)`,
+      value: Number(item.usage_rate) || 0,
+      color: chartColors[idx % chartColors.length],
+    }));
+  }, [chartStats]);
+  const addonUsageCountData = useMemo(() => {
+    const source = Array.isArray(chartStats.addon_usage) ? chartStats.addon_usage : [];
+    return source.slice(0, 12).map((item, idx) => ({
+      label: item.addon || "Dịch vụ",
+      value: Number(item.usage_count) || 0,
+      color: chartColors[idx % chartColors.length],
+    }));
+  }, [chartStats]);
+  const addonUsageSummary = useMemo(() => {
+    const source = Array.isArray(chartStats.addon_usage) ? chartStats.addon_usage : [];
+    const totalUsage = source.reduce((sum, item) => sum + (Number(item.usage_count) || 0), 0);
+    const avgRate =
+      source.length > 0
+        ? source.reduce((sum, item) => sum + (Number(item.usage_rate) || 0), 0) / source.length
+        : 0;
+    const topItem = source.length > 0 ? source[0] : null;
+    return {
+      totalUsage,
+      avgRate,
+      topAddon: topItem?.addon || "--",
+      topRate: Number(topItem?.usage_rate) || 0,
+      topCount: Number(topItem?.usage_count) || 0,
+    };
+  }, [chartStats]);
+
+  const cancellationChartData = useMemo(() => {
+    const source = Array.isArray(chartStats.cancellations_over_time)
+      ? chartStats.cancellations_over_time
+      : [];
+    return source.map((item, idx) => ({
+      label: `${item.period || "--"} (${Number(item.cancelled_count) || 0}/${Number(item.total_bookings) || 0})`,
+      value: Number(item.cancel_rate) || 0,
+      color: chartColors[idx % chartColors.length],
+    }));
+  }, [chartStats]);
+
+  const behaviorChartData = useMemo(() => {
+    const source = Array.isArray(chartStats.customer_behavior) ? chartStats.customer_behavior : [];
+    return source.map((item, idx) => ({
+      label: item.metric || `Hành vi ${idx + 1}`,
+      value: Number(item.value) || 0,
+      color: chartColors[idx % chartColors.length],
+    }));
+  }, [chartStats]);
+  const statsChartHeight = statsGrain === "week" ? 280 : 180;
+  useEffect(() => {
+    if (!["month", "quarter", "total"].includes(statsGrain)) {
+      setStatsGrain("month");
+    }
+  }, [statsGrain]);
+
   const handleCreateUser = async (e) => {
     e.preventDefault();
     const payload = {
@@ -1225,6 +1518,190 @@ const AdminDashboard = () => {
             </button>
           ))}
         </div>
+
+        {viewMode === "Thống kê" && (
+          <section
+            style={{
+              border: "1px solid #e5e7eb",
+              borderRadius: 12,
+              padding: 16,
+              background: "#fff",
+              boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
+              marginBottom: 16,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <h3 style={{ margin: 0 }}>Thống kê quản trị</h3>
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <select
+                  value={statsGrain}
+                  onChange={(e) => setStatsGrain(e.target.value)}
+                  style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                >
+                  <option value="month">Theo tháng</option>
+                  <option value="quarter">Theo quý</option>
+                  <option value="total">Tổng doanh thu đến hiện tại</option>
+                </select>
+                <select
+                  value={statsYear}
+                  onChange={(e) => setStatsYear(Number(e.target.value))}
+                  style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                >
+                  {availableStatsYears.map((y) => (
+                    <option key={y} value={y}>
+                      Năm {y}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  onClick={() => fetchChartStats(statsGrain, statsYear)}
+                  style={{
+                    padding: "8px 12px",
+                    borderRadius: 8,
+                    border: "1px solid #e5e7eb",
+                    background: "#fff",
+                    cursor: "pointer",
+                  }}
+                >
+                  Tải lại
+                </button>
+              </div>
+            </div>
+            {chartStatsLoading && <p>Đang tải dữ liệu biểu đồ...</p>}
+            {chartStatsError && (
+              <p style={{ color: "red" }}>
+                {chartStatsError.message || chartStatsError.detail || String(chartStatsError)}
+              </p>
+            )}
+            {tab === "Doanh thu theo thời gian" && (
+              <ChartCard
+                title="Biểu đồ Cột Doanh thu theo Thời gian"
+                subtitle={
+                  statsGrain === "quarter"
+                    ? "Q1=Th1-3, Q2=Th4-6, Q3=Th7-9, Q4=Th10-12"
+                    : "Mỗi cột là một mốc thời gian; màu xanh = cao, đỏ = thấp"
+                }
+              >
+                {revenueTimeChartData.length > 0 ? (
+                  <BarChart
+                    data={revenueTimeChartData}
+                    height={420}
+                    showScale
+                    scaleTicks={6}
+                    valueFormatter={(v) => formatRoomPrice(v, "USD")}
+                    minWidthPx={1200}
+                  />
+                ) : (
+                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                )}
+              </ChartCard>
+            )}
+            {tab === "Số lượng đặt phòng" && (
+              <div style={{ display: "grid", gap: 12 }}>
+                <ChartCard
+                  title="Xu hướng tổng số lượng đặt phòng"
+                  subtitle="Mỗi điểm là tổng booking trong một mốc thời gian"
+                >
+                  {bookingTrendByPeriodData.length > 0 ? (
+                    <LineChart
+                      data={bookingTrendByPeriodData}
+                      height={360}
+                      valueFormatter={(v) => `${Math.round(v)} lượt`}
+                      showScale
+                      scaleTicks={6}
+                      showPointLabels
+                    />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+                <ChartCard
+                  title="Phân bổ booking theo loại phòng"
+                  subtitle="Giúp nhận diện loại phòng phổ biến"
+                >
+                  {bookingByRoomTypeData.length > 0 ? (
+                    <HorizontalBarChart data={bookingByRoomTypeData} />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+              </div>
+            )}
+            {tab === "Tỷ lệ dùng dịch vụ bổ sung" && (
+              <div style={{ display: "grid", gap: 12 }}>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                    gap: 10,
+                  }}
+                >
+                  <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#f8fafc" }}>
+                    <div style={{ fontSize: 12, color: "#6b7280" }}>Tổng lượt dùng dịch vụ</div>
+                    <div style={{ fontSize: 20, fontWeight: 700 }}>{addonUsageSummary.totalUsage}</div>
+                  </div>
+                  <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#f8fafc" }}>
+                    <div style={{ fontSize: 12, color: "#6b7280" }}>Tỷ lệ dùng trung bình</div>
+                    <div style={{ fontSize: 20, fontWeight: 700 }}>{addonUsageSummary.avgRate.toFixed(1)}%</div>
+                  </div>
+                  <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#f8fafc" }}>
+                    <div style={{ fontSize: 12, color: "#6b7280" }}>Dịch vụ dùng nhiều nhất</div>
+                    <div style={{ fontSize: 16, fontWeight: 700 }}>{addonUsageSummary.topAddon}</div>
+                    <div style={{ fontSize: 12, color: "#4b5563" }}>
+                      {addonUsageSummary.topCount} lượt · {addonUsageSummary.topRate.toFixed(1)}%
+                    </div>
+                  </div>
+                </div>
+                <ChartCard
+                  title="Tỷ lệ sử dụng theo từng dịch vụ (%)"
+                  subtitle="So sánh nhanh dịch vụ nào có tỷ lệ chọn cao"
+                >
+                  {addonUsageChartData.length > 0 ? (
+                    <BarChart
+                      data={addonUsageChartData}
+                      height={420}
+                      minWidthPx={1200}
+                      showScale
+                      scaleTicks={6}
+                      valueFormatter={(v) => `${Number(v).toFixed(1)}%`}
+                    />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+                <ChartCard
+                  title="Số lượt sử dụng theo từng dịch vụ"
+                  subtitle="Đọc theo số lượt thực tế để dễ quyết định ưu tiên"
+                >
+                  {addonUsageCountData.length > 0 ? (
+                    <HorizontalBarChart data={addonUsageCountData} />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+              </div>
+            )}
+            {tab === "Phân tích hành vi khách hàng" && (
+              <ChartCard
+                title="Biểu đồ Cột Phân tích Hành vi Khách hàng"
+                subtitle="Lượt truy cập/xem/chuyển đổi và thời gian phiên trung bình"
+              >
+                {behaviorChartData.length > 0 ? (
+                  <BarChart data={behaviorChartData} height={420} minWidthPx={1200} />
+                ) : (
+                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                )}
+                {(chartStats.notes || []).length > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 12, color: "#6b7280" }}>
+                    {(chartStats.notes || []).map((n, idx) => (
+                      <div key={`note-${idx}`}>- {n}</div>
+                    ))}
+                  </div>
+                )}
+              </ChartCard>
+            )}
+          </section>
+        )}
 
         {tab === "Tổng quan" && (
           <section

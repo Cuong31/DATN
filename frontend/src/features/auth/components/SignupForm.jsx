@@ -1,5 +1,6 @@
 "use client";
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import SocialLogin from "./SocialLogin";
@@ -122,6 +123,13 @@ const SignupForm = () => {
         <button type="submit" className="auth-submit-btn" disabled={loading}>
           {loading ? "Đang đăng ký..." : "Đăng ký"}
         </button>
+      </div>
+
+      <div className="auth-switch-row">
+        <span style={{ color: "#6b7280", fontSize: 14 }}>Đã có tài khoản?</span>{" "}
+        <Link href="/login" className="auth-switch-btn">
+          Đăng nhập
+        </Link>
       </div>
 
       <SocialLogin />

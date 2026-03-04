@@ -242,6 +242,8 @@ const StaffDashboard = () => {
   const [roomTypeFilter, setRoomTypeFilter] = useState("");
   const [roomFloorFilter, setRoomFloorFilter] = useState("");
   const [housekeepingFilter, setHousekeepingFilter] = useState("");
+  const [roomAvailabilityDate, setRoomAvailabilityDate] = useState(() => toDateKey(new Date()) || "");
+  const [showOnlyAvailableOnDate, setShowOnlyAvailableOnDate] = useState(true);
 
   // Room types (pricing)
   const [roomTypes, setRoomTypes] = useState([]);
@@ -699,6 +701,21 @@ const StaffDashboard = () => {
   }, [bookings, bookingStatusFilter, bookingQuery, bookingDateFrom, bookingDateTo]);
 
   const filteredRoomItems = useMemo(() => {
+    const occupiedStatuses = new Set(["pending", "confirmed", "checked_in", "completed"]);
+    const occupiedRoomIds = new Set(
+      bookings
+        .filter((b) => occupiedStatuses.has(String(b.status || "").toLowerCase()))
+        .filter((b) => {
+          const checkIn = toDateKey(b.check_in_date);
+          const checkOut = toDateKey(b.check_out_date);
+          if (!checkIn || !checkOut || !roomAvailabilityDate) return false;
+          // Stay covers [check_in_date, check_out_date)
+          return roomAvailabilityDate >= checkIn && roomAvailabilityDate < checkOut;
+        })
+        .map((b) => String(b.room_id || b.room?.room_id || b.room?.id || ""))
+        .filter(Boolean)
+    );
+
     return roomItems.filter((ri) => {
       if (roomStatusFilter && ri.status !== roomStatusFilter) return false;
       const typeId = ri.room_type_id || ri.room_type?.room_type_id || ri.room_type?.id;
@@ -708,9 +725,22 @@ const StaffDashboard = () => {
         const hk = housekeepingStatus[ri.room_id || ri.id] || "clean";
         if (hk !== housekeepingFilter) return false;
       }
+      const roomId = String(ri.room_id || ri.id || "");
+      const isAvailableOnDate = !occupiedRoomIds.has(roomId);
+      if (showOnlyAvailableOnDate && roomAvailabilityDate && !isAvailableOnDate) return false;
       return true;
     });
-  }, [roomItems, roomStatusFilter, roomTypeFilter, roomFloorFilter, housekeepingFilter, housekeepingStatus]);
+  }, [
+    roomItems,
+    bookings,
+    roomStatusFilter,
+    roomTypeFilter,
+    roomFloorFilter,
+    housekeepingFilter,
+    housekeepingStatus,
+    roomAvailabilityDate,
+    showOnlyAvailableOnDate,
+  ]);
 
   const filteredCustomerBookings = useMemo(() => {
     const query = customerQuery.trim().toLowerCase();
@@ -733,7 +763,7 @@ const StaffDashboard = () => {
 
   const filteredPaymentBookings = useMemo(() => {
     const query = paymentQuery.trim().toLowerCase();
-    return bookings.filter((b) => {
+    const filtered = bookings.filter((b) => {
       const id = b.booking_id || b.id;
       const paid = !!paymentStatus[id];
       if (paymentFilter === "paid" && !paid) return false;
@@ -750,6 +780,12 @@ const StaffDashboard = () => {
         .join(" ")
         .toLowerCase();
       return haystack.includes(query);
+    });
+    return [...filtered].sort((a, b) => {
+      const ta = new Date(a.created_at || a.createdAt || 0).getTime();
+      const tb = new Date(b.created_at || b.createdAt || 0).getTime();
+      if (tb !== ta) return tb - ta;
+      return Number(b.booking_id || b.id || 0) - Number(a.booking_id || a.id || 0);
     });
   }, [bookings, paymentQuery, paymentFilter, paymentStatus]);
 
@@ -880,30 +916,6 @@ const StaffDashboard = () => {
               boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
             }}
           >
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: 12,
-                marginBottom: 12,
-              }}
-            >
-              <ChartCard title="Đặt phòng theo trạng thái">
-                {bookingStatusData.length > 0 ? (
-                  <StackedBar data={bookingStatusData} />
-                ) : (
-                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                )}
-              </ChartCard>
-              <ChartCard title="Đặt phòng theo tháng">
-                {monthlyBookingCountData.length > 0 ? (
-                  <LineChart data={monthlyBookingCountData} />
-                ) : (
-                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                )}
-              </ChartCard>
-            </div>
-
             <div
               style={{
                 display: "grid",
@@ -1168,18 +1180,35 @@ const StaffDashboard = () => {
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <h3 style={{ margin: 0 }}>Danh sách phòng</h3>
-              <button
-                onClick={fetchRoomItems}
-                style={{
-                  padding: "6px 10px",
-                  borderRadius: 8,
-                  border: "1px solid #e5e7eb",
-                  background: "#fff",
-                  cursor: "pointer",
-                }}
-              >
-                Tải lại
-              </button>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <label style={{ fontSize: 14 }}>Ngày xem trống:</label>
+                <input
+                  type="date"
+                  value={roomAvailabilityDate}
+                  onChange={(e) => setRoomAvailabilityDate(e.target.value)}
+                  style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                />
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14 }}>
+                  <input
+                    type="checkbox"
+                    checked={showOnlyAvailableOnDate}
+                    onChange={(e) => setShowOnlyAvailableOnDate(e.target.checked)}
+                  />
+                  Chỉ hiện phòng trống theo ngày
+                </label>
+                <button
+                  onClick={fetchRoomItems}
+                  style={{
+                    padding: "6px 10px",
+                    borderRadius: 8,
+                    border: "1px solid #e5e7eb",
+                    background: "#fff",
+                    cursor: "pointer",
+                  }}
+                >
+                  Tải lại
+                </button>
+              </div>
             </div>
             {roomItemsLoading && <p>Đang tải phòng...</p>}
             {roomItemsError && (
@@ -1237,6 +1266,16 @@ const StaffDashboard = () => {
               {filteredRoomItems.map((ri) => {
                 const roomId = ri.room_id || ri.id;
                 const hkStatus = housekeepingStatus[roomId] || "clean";
+                const occupiedStatuses = new Set(["pending", "confirmed", "checked_in", "completed"]);
+                const isOccupiedOnDate = bookings.some((b) => {
+                  const bRoomId = String(b.room_id || b.room?.room_id || b.room?.id || "");
+                  if (!bRoomId || bRoomId !== String(roomId)) return false;
+                  if (!occupiedStatuses.has(String(b.status || "").toLowerCase())) return false;
+                  const checkIn = toDateKey(b.check_in_date);
+                  const checkOut = toDateKey(b.check_out_date);
+                  if (!checkIn || !checkOut || !roomAvailabilityDate) return false;
+                  return roomAvailabilityDate >= checkIn && roomAvailabilityDate < checkOut;
+                });
                 return (
                   <div
                     key={roomId}
@@ -1249,6 +1288,25 @@ const StaffDashboard = () => {
                     <div style={{ fontWeight: 700 }}>
                       {ri.room_number || "(no number)"} · {ri.status}
                     </div>
+                    {roomAvailabilityDate && (
+                      <div
+                        style={{
+                          marginTop: 4,
+                          display: "inline-block",
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          fontSize: 12,
+                          fontWeight: 600,
+                          color: isOccupiedOnDate ? "#b91c1c" : "#166534",
+                          background: isOccupiedOnDate ? "#fee2e2" : "#dcfce7",
+                          border: isOccupiedOnDate ? "1px solid #fecaca" : "1px solid #bbf7d0",
+                        }}
+                      >
+                        {isOccupiedOnDate
+                          ? `Đã có booking ngày ${roomAvailabilityDate}`
+                          : `Trống ngày ${roomAvailabilityDate}`}
+                      </div>
+                    )}
                     <div style={{ color: "#4b5563", fontSize: 13, display: "flex", flexDirection: "column", gap: 2 }}>
                       <span>Loại: {ri.room_type?.name || ri.room_type_id || "--"}</span>
                       {ri.floor ? <span>Tầng: {ri.floor}</span> : null}
@@ -1531,18 +1589,6 @@ const StaffDashboard = () => {
                           <option value="transfer">Chuyển khoản</option>
                           <option value="other">Khác</option>
                         </select>
-                        <input
-                          type="number"
-                          placeholder="Số tiền"
-                          value={draft.amount}
-                          onChange={(e) =>
-                            setPaymentDraft((prev) => ({
-                              ...prev,
-                              [id]: { ...draft, amount: e.target.value },
-                            }))
-                          }
-                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                        />
                         <input
                           placeholder="Ghi chú thanh toán"
                           value={draft.note || ""}

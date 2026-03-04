@@ -7,6 +7,7 @@ import RoomsSection from "../components/RoomsSection";
 import AmenitiesSection from "../components/AmenitiesSection";
 import GallerySection from "../components/GallerySection";
 import { useAmenities } from "../../../lib/hooks/useAmenities";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const HomePage = () => {
   const [nameFilter, setNameFilter] = useState("");
@@ -53,41 +54,6 @@ const HomePage = () => {
     []
   );
 
-  const translateAmenityLabel = (name) => {
-    const map = {
-      "Wi-Fi": "Wi-Fi",
-      "Free Wi-Fi": "Wi-Fi miễn phí",
-      "Air conditioning": "Điều hòa",
-      "Work desk": "Bàn làm việc",
-      "City view": "Hướng thành phố",
-      "Smart TV": "TV thông minh",
-      "Mini bar": "Minibar",
-      "Room service": "Dịch vụ phòng",
-      Breakfast: "Bữa sáng",
-      Gym: "Phòng gym",
-      Pool: "Hồ bơi",
-      "Flat-screen TV": "TV màn hình phẳng",
-      "Hair dryer": "Máy sấy tóc",
-      Wardrobe: "Tủ quần áo",
-      "Electric kettle": "Ấm siêu tốc",
-      "Private bathroom": "Phòng tắm riêng",
-      "24/7 Front desk": "Lễ tân 24/7",
-      Restaurant: "Nhà hàng",
-      "Bar / Lounge": "Quầy bar / Lounge",
-      "Swimming pool": "Hồ bơi",
-      "Spa & Massage": "Spa & massage",
-      "Free parking": "Bãi đỗ xe miễn phí",
-      Elevator: "Thang máy",
-      "High security surveillance": "An ninh giám sát cao",
-      "Private cinema room": "Phòng chiếu phim riêng",
-      "Gym / Fitness center": "Phòng gym / thể hình",
-      "Business & meeting rooms": "Phòng họp & kinh doanh",
-      "Currency exchange service": "Dịch vụ đổi tiền",
-      "Babysitting service": "Dịch vụ trông trẻ",
-    };
-    return map[name] || name;
-  };
-
   const toggleSelection = (value, list, setter) => {
     setter((prev) =>
       prev.includes(value) ? prev.filter((v) => v !== value) : [...prev, value]
@@ -104,6 +70,7 @@ const HomePage = () => {
   return (
     <div className="home-page">
       <Navbar />
+      <HeroSection />
       
       <section className="rooms-filter" style={{ padding: "20px 16px" }}>
         <div
@@ -293,7 +260,6 @@ const HomePage = () => {
         selectedFeatures={selectedFeatures}
         selectedTypes={selectedTypes}
       />
-      <HeroSection />
       <AmenitiesSection />
       <GallerySection />
       <Footer />

@@ -10,6 +10,7 @@ import { rooms as fallbackRooms } from "../../../data/roomsData";
 import { useAmenities } from "../../../lib/hooks/useAmenities";
 import { createBookingSession, getAddonRecommendations, getAvailableAddons, logAddonEvent } from "../../../lib/api/addons";
 import { formatRoomPrice } from "../../../lib/utils/pricing";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const BookingFormPage = () => {
   const searchParams = useSearchParams();
@@ -23,14 +24,12 @@ const BookingFormPage = () => {
   const [selectedAddons, setSelectedAddons] = useState([]);
   const [availableAddons, setAvailableAddons] = useState([]);
   const [addonRecommendations, setAddonRecommendations] = useState([]);
+  const [recommendationClusterId, setRecommendationClusterId] = useState(null);
   const [addonLoading, setAddonLoading] = useState(false);
   const [addonError, setAddonError] = useState(null);
   const [stayDates, setStayDates] = useState({ check_in: "", check_out: "", num_adults: 1 });
   const [formReady, setFormReady] = useState(false);
-  const [showAddonModal, setShowAddonModal] = useState(false);
-  const [pendingSubmit, setPendingSubmit] = useState(false);
-  const [allowSubmit, setAllowSubmit] = useState(false);
-  const [submitSignal, setSubmitSignal] = useState(null);
+  const [amenitySurchargeVnd, setAmenitySurchargeVnd] = useState(0);
   // Chỉ dùng tiện ích phòng từ dữ liệu thật (API); fallback sample sẽ không hiển thị tiện ích phòng
   const roomAmenitiesList =
     room?.amenities_list && room.amenities_list.length > 0
@@ -100,23 +99,51 @@ const BookingFormPage = () => {
     return Array.from(new Set(extras)).sort((a, b) => a.localeCompare(b));
   })();
 
-  const formatAddonPrice = (price, currency) => {
-    const value = Number(price || 0);
-    if (!Number.isFinite(value)) return "--";
-    const code = currency || "VND";
-    if (code === "VND") {
-      return new Intl.NumberFormat("vi-VN").format(value) + "đ";
+  const normalizeText = (value) =>
+    String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
+  const personalizedAmenitySuggestions = (() => {
+    if (recommendationClusterId === 6) {
+      return ["Air conditioning", "Free Wi-Fi", "Room service"];
     }
-    try {
-      return new Intl.NumberFormat("en-US", {
-        style: "currency",
-        currency: code,
-        maximumFractionDigits: 2,
-      }).format(value);
-    } catch (err) {
-      return `${value} ${code}`;
-    }
-  };
+    if (!Array.isArray(addonRecommendations) || addonRecommendations.length === 0) return [];
+    const optionsPool = [
+      ...(Array.isArray(amenityOptions) ? amenityOptions : []),
+      ...addonRecommendations
+        .map((rec) => rec?.addon?.name)
+        .filter(Boolean),
+    ];
+    const normalizedPool = Array.from(new Set(optionsPool));
+    if (normalizedPool.length === 0) return [];
+    const used = new Set();
+    const matched = [];
+    addonRecommendations.forEach((rec) => {
+      const recoName = rec?.addon?.name;
+      if (!recoName) return;
+      const recoNorm = normalizeText(recoName);
+      const candidate = normalizedPool.find((am) => {
+        const amNorm = normalizeText(am);
+        return amNorm === recoNorm || amNorm.includes(recoNorm) || recoNorm.includes(amNorm);
+      });
+      if (candidate && !used.has(candidate)) {
+        used.add(candidate);
+        matched.push(candidate);
+      }
+    });
+    return matched.slice(0, 5);
+  })();
+
+  const amenityOptionsWithSuggestions = (() => {
+    const merged = [
+      ...(Array.isArray(amenityOptions) ? amenityOptions : []),
+      ...personalizedAmenitySuggestions,
+    ];
+    return Array.from(new Set(merged));
+  })();
 
   useEffect(() => {
     const initSession = async () => {
@@ -160,40 +187,18 @@ const BookingFormPage = () => {
       });
       if (recoRes.success) {
         setAddonRecommendations(recoRes.data?.recommendations || []);
+        setRecommendationClusterId(
+          Number.isFinite(Number(recoRes.data?.cluster_id))
+            ? Number(recoRes.data?.cluster_id)
+            : null
+        );
+      } else {
+        setRecommendationClusterId(null);
       }
       setAddonLoading(false);
     };
     loadAddons();
   }, [bookingSessionId, roomId, stayDates, selectedAddons]);
-
-  useEffect(() => {
-    if (!showAddonModal) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prevOverflow || "";
-    };
-  }, [showAddonModal]);
-
-  const toggleAddon = async (addon) => {
-    if (!bookingSessionId || !addon) return;
-    const exists = selectedAddons.find((a) => a.addon_id === addon.id);
-    const next = exists
-      ? selectedAddons.filter((a) => a.addon_id !== addon.id)
-      : [...selectedAddons, { addon_id: addon.id, qty: 1 }];
-    setSelectedAddons(next);
-    await logAddonEvent({
-      session_id: bookingSessionId,
-      addon_id: addon.id,
-      event_type: exists ? "addon_unselect" : "addon_select",
-      room_type_id: Number(roomId),
-      room_id: roomInstanceId ? Number(roomInstanceId) : null,
-      check_in_date: stayDates.check_in || null,
-      check_out_date: stayDates.check_out || null,
-        num_adults: stayDates.num_adults || 1,
-      num_children: 0,
-    });
-  };
 
   return (
     <div className="booking-page">
@@ -233,7 +238,7 @@ const BookingFormPage = () => {
                               fontSize: 13,
                             }}
                           >
-                            {am.name}
+                            {translateAmenityLabel(am.name)}
                           </span>
                         ))}
                         {prioritizedRoomAmenities.length > 8 && (
@@ -258,7 +263,7 @@ const BookingFormPage = () => {
               <BookingForm
                 roomId={roomId}
                 room={displayRoom}
-                amenityOptions={amenityOptions}
+                amenityOptions={amenityOptionsWithSuggestions}
                 amenityLoading={loadingAmenities}
                 amenityError={amenityError}
                 onReloadAmenities={refetchAmenities}
@@ -267,234 +272,22 @@ const BookingFormPage = () => {
                 onStayDatesChange={setStayDates}
                 onFormStateChange={(state) => {
                   setFormReady(state.isComplete);
+                  setAmenitySurchargeVnd(Number(state?.amenityTotalVnd || 0));
                 }}
-                onBeforeSubmit={() => {
-                  if (!formReady) return true;
-                  if (!allowSubmit) {
-                    setShowAddonModal(true);
-                    setPendingSubmit(true);
-                    return false;
-                  }
-                  return true;
-                }}
-                submitSignal={submitSignal}
+                canOpenServiceSuggestions={Boolean(bookingSessionId)}
+                personalizedAmenitySuggestions={personalizedAmenitySuggestions}
               />
             </div>
             <aside className="booking-right">
-              <HotelBookingSummary roomId={roomId} room={displayRoom} />
+              <HotelBookingSummary
+                roomId={roomId}
+                room={displayRoom}
+                amenitySurchargeVnd={amenitySurchargeVnd}
+              />
             </aside>
           </div>
         </div>
       </main>
-
-      {showAddonModal && (
-        <div
-          style={{
-            position: "fixed",
-            inset: 0,
-            background: "rgba(0,0,0,0.35)",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            zIndex: 9999,
-            padding: 16,
-          }}
-          onClick={() => setShowAddonModal(false)}
-        >
-          <div
-            style={{
-              background: "#fff",
-              borderRadius: 12,
-              padding: 16,
-              width: "100%",
-              maxWidth: 720,
-              maxHeight: "85vh",
-              overflow: "auto",
-              boxShadow: "0 18px 50px rgba(0,0,0,0.2)",
-              position: "relative",
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                setShowAddonModal(false);
-                setPendingSubmit(false);
-              }}
-              aria-label="Đóng"
-              style={{
-                position: "absolute",
-                top: 10,
-                right: 10,
-                border: "none",
-                background: "transparent",
-                fontSize: 20,
-                cursor: "pointer",
-                color: "#6b7280",
-              }}
-            >
-              ×
-            </button>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>Tiện ích gợi ý theo hành vi</h3>
-            </div>
-            <div style={{ marginTop: 12 }}>
-              {addonLoading && <div style={{ color: "#6b7280", fontSize: 13 }}>Đang tải tiện ích...</div>}
-              {addonError && (
-                <div style={{ color: "red", fontSize: 13 }}>
-                  {addonError.message || addonError.detail || "Không tải được tiện ích"}
-                </div>
-              )}
-              {addonRecommendations.length > 0 ? (
-                <div style={{ display: "grid", gap: 8 }}>
-                  {addonRecommendations.map((rec) => {
-                    const addon = rec.addon;
-                    const selected = selectedAddons.some((a) => a.addon_id === addon.id);
-                    return (
-                      <label
-                        key={`rec-${addon.id}`}
-                        style={{
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                          padding: "10px 12px",
-                          border: "1px solid #e5e7eb",
-                          borderRadius: 8,
-                        }}
-                      >
-                        <div>
-                          <div style={{ fontWeight: 600 }}>{addon.name}</div>
-                          <div style={{ fontSize: 13, color: "#6b7280" }}>{addon.type}</div>
-                        </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                            <div style={{ fontWeight: 600 }}>
-                              {formatAddonPrice(addon.price, addon.currency)}
-                            </div>
-                          <input
-                            type="checkbox"
-                            checked={selected}
-                            onChange={() => toggleAddon(addon)}
-                          />
-                        </div>
-                      </label>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div style={{ color: "#6b7280", fontSize: 13 }}>
-                  Chưa có gợi ý tiện ích cho phòng này.
-                </div>
-              )}
-            </div>
-
-            <div style={{ marginTop: 18, marginBottom: 70 }}>
-              <h4 style={{ marginBottom: 8 }}>Các tiện ích nổi bật</h4>
-              <div style={{ display: "grid", gap: 8 }}>
-                {availableAddons.map((item) => {
-                  const addon = item.addon;
-                  const selected = selectedAddons.some((a) => a.addon_id === addon.id);
-                  return (
-                    <label
-                      key={`avail-${addon.id}`}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        padding: "10px 12px",
-                        border: "1px solid #e5e7eb",
-                        borderRadius: 8,
-                        opacity: item.available ? 1 : 0.5,
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 600 }}>{addon.name}</div>
-                        <div style={{ fontSize: 13, color: "#6b7280" }}>
-                          {addon.type} · {item.inventory_type}
-                          {typeof item.remaining === "number" ? ` · Còn ${item.remaining}` : ""}
-                        </div>
-                      </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                        <div style={{ fontWeight: 600 }}>
-                          {formatAddonPrice(addon.price, addon.currency)}
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={selected}
-                          disabled={!item.available}
-                          onChange={() => toggleAddon(addon)}
-                        />
-                      </div>
-                    </label>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div
-              style={{
-                position: "sticky",
-                bottom: 0,
-                display: "flex",
-                justifyContent: "flex-end",
-                gap: 10,
-                marginTop: 16,
-                borderTop: "1px solid #e5e7eb",
-                paddingTop: 12,
-                paddingBottom: 4,
-                background: "#fff",
-                boxShadow: "0 -8px 12px rgba(0,0,0,0.04)",
-              }}
-            >
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setShowAddonModal(false);
-                  setAllowSubmit(true);
-                  if (pendingSubmit) {
-                    setPendingSubmit(false);
-                    setSubmitSignal(Date.now());
-                  }
-                }}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 8,
-                  border: "1px solid #e5e7eb",
-                  background: "#fff",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                Không chọn
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setShowAddonModal(false);
-                  setAllowSubmit(true);
-                  if (pendingSubmit) {
-                    setPendingSubmit(false);
-                    setSubmitSignal(Date.now());
-                  }
-                }}
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 8,
-                  border: "1px solid #2563eb",
-                  background: "#2563eb",
-                  color: "#fff",
-                  cursor: "pointer",
-                  fontWeight: 600,
-                }}
-              >
-                Xác nhận
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <Footer />
     </div>

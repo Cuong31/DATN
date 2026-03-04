@@ -5,9 +5,10 @@ import Navbar from "../../../shared/components/layout/Navbar";
 import Footer from "../../../shared/components/layout/Footer";
 import { useRoom } from "../../../lib/hooks/useRooms";
 import { getRoomById, rooms } from "../../../data/roomsData";
-import { useAuth } from "../../../lib/hooks/useAuth";
 import { formatRoomPrice } from "../../../lib/utils/pricing";
+import { useAuth } from "../../../lib/hooks/useAuth";
 import { isAuthenticated } from "../../../lib/api/auth";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const HotelDetailPage = () => {
   const params = useParams();
@@ -61,14 +62,15 @@ const HotelDetailPage = () => {
   }, [room, imagePool]);
 
   const handleBookNow = () => {
-    const loggedIn = authenticated || isAuthenticated();
-    if (!loggedIn) {
-      router.push("/login");
-      return;
-    }
     // Use room_type_id from API or id from fallback
     const roomId = room.room_type_id || room.id;
-    router.push(`/booking?roomId=${roomId}`);
+    const bookingUrl = `/booking?roomId=${roomId}`;
+    const loggedIn = authenticated || isAuthenticated();
+    if (!loggedIn) {
+      router.push(`/login?redirect=${encodeURIComponent(bookingUrl)}`);
+      return;
+    }
+    router.push(bookingUrl);
   };
 
   if (loading) {
@@ -219,7 +221,7 @@ const HotelDetailPage = () => {
               {room.amenities_list ? (
                 <ul>
                   {room.amenities_list.map((amenity, i) => (
-                    <li key={i}>{amenity.name}</li>
+                    <li key={i}>{translateAmenityLabel(amenity.name)}</li>
                   ))}
                 </ul>
               ) : (
@@ -227,13 +229,13 @@ const HotelDetailPage = () => {
                   <ul>
                     {room.amenitiesLeft &&
                       room.amenitiesLeft.map((item, i) => (
-                        <li key={i}>{item}</li>
+                        <li key={i}>{translateAmenityLabel(item)}</li>
                       ))}
                   </ul>
                   <ul>
                     {room.amenitiesRight &&
                       room.amenitiesRight.map((item, i) => (
-                        <li key={i}>{item}</li>
+                        <li key={i}>{translateAmenityLabel(item)}</li>
                       ))}
                   </ul>
                 </>

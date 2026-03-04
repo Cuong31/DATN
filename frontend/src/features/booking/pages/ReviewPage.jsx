@@ -6,6 +6,7 @@ import Navbar from "../../../shared/components/layout/Navbar";
 import Footer from "../../../shared/components/layout/Footer";
 import { getBookingById, cancelBooking } from "../../../lib/api/bookings";
 import { computeDisplayPrice, computeTotal, formatRoomPrice } from "../../../lib/utils/pricing";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
 const ReviewPage = () => {
   const searchParams = useSearchParams();
@@ -90,119 +91,113 @@ const ReviewPage = () => {
         <div className="review-card">
           <h2 className="review-title">Xem lại &amp; xác nhận</h2>
 
-          <div className="review-layout">
-            {/* LEFT: total */}
-            <div className="review-left">
-              <section className="review-section review-total-section">
-                <div className="review-total-row">
-                  <span>Tổng tiền</span>
-                  <span className="review-total-amount">
-                    {formatRoomPrice(total, currency)}
-                  </span>
-                </div>
-
-                <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
-                  <button
-                    className="review-pay-btn"
-                    onClick={() => handlePay("thanh toán tại khách sạn")}
-                    style={{ background: "#10b981" }}
-                  >
-                    Thanh toán tại khách sạn
-                  </button>
-                  <button
-                    className="review-pay-btn"
-                    onClick={() => handlePay("chuyển khoản")}
-                    style={{ background: "#2563eb" }}
-                  >
-                    Thanh toán chuyển khoản
-                  </button>
-                </div>
-                {booking?.status !== "cancelled" && (
-                  <button
-                    type="button"
-                    onClick={handleCancel}
-                    style={{
-                      marginTop: 8,
-                      width: "100%",
-                      padding: "10px 14px",
-                      borderRadius: 8,
-                      border: "1px solid #ef4444",
-                      background: "#fff1f2",
-                      color: "#b91c1c",
-                      cursor: "pointer",
-                      fontWeight: 600,
-                    }}
-                  >
-                    Hủy đặt phòng
-                </button>
-                )}
-              </section>
+          <section className="review-unified-section">
+            <h3 className="review-summary-title">Tóm tắt đặt phòng</h3>
+            <div className="review-summary-subtitle">
+              Mã đặt phòng: <span>{bookingId || "--"}</span>
             </div>
 
-            {/* RIGHT: hotel summary */}
-            <aside className="review-right">
-              <h3 className="review-summary-title">Tóm tắt đặt phòng</h3>
-              <div className="review-summary-subtitle">
-                Mã đặt phòng: <span>{bookingId || "--"}</span>
+            <div className="review-summary-hotel">{room?.name || "Phòng"}</div>
+            <div className="review-summary-hotel-sub">
+              {room?.area || ""}
+            </div>
+
+            <div className="review-summary-dates">
+              <div className="review-date-card">
+                <div className="review-date-label">Nhận phòng</div>
+                <div className="review-date-value">
+                  {booking?.check_in_date || "--"}
+                </div>
+                <div className="review-date-time">Từ 14:00</div>
+              </div>
+              <div className="review-date-card">
+                <div className="review-date-label">Trả phòng</div>
+                <div className="review-date-value">
+                  {booking?.check_out_date || "--"}
+                </div>
+                <div className="review-date-time">Trước 12:00</div>
+              </div>
+            </div>
+
+            <div className="review-summary-block">
+              <div className="review-summary-block-title">
+                (1x) {room?.name || "Phòng"}
+              </div>
+              <ul className="review-summary-list">
+                <li>
+                  👤 {booking?.num_adults || room?.max_adults || 2} người lớn
+                  {booking?.num_children ? `, ${booking.num_children} trẻ em` : ""}
+                </li>
+                {room?.breakfast_included && <li>Có bữa sáng</li>}
+                {room?.amenitiesLeft?.slice(0, 3).map((a, i) => (
+                  <li key={i}>{translateAmenityLabel(a)}</li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="review-summary-block">
+              <div className="review-summary-block-title">
+                Khách &amp; liên hệ
+              </div>
+              <div className="review-summary-text">
+                {booking?.guest_full_name || "--"}
+              </div>
+              <div className="review-summary-text">
+                {booking?.guest_phone || "--"}
+              </div>
+              <div className="review-summary-text">
+                {booking?.guest_email || "--"}
+              </div>
+              <div className="review-summary-text small">
+                Trạng thái: {booking?.status || "--"}
+              </div>
+            </div>
+
+            <section className="review-section review-total-section">
+              <div className="review-total-row">
+                <span>Tổng tiền</span>
+                <span className="review-total-amount">
+                  {formatRoomPrice(total, currency)}
+                </span>
               </div>
 
-              <div className="review-summary-hotel">{room?.name || "Phòng"}</div>
-              <div className="review-summary-hotel-sub">
-                {room?.area || ""}
+              <div style={{ display: "grid", gap: 8, marginTop: 8 }}>
+                <button
+                  className="review-pay-btn"
+                  onClick={() => handlePay("thanh toán tại khách sạn")}
+                  style={{ background: "#10b981" }}
+                >
+                  Thanh toán tại khách sạn
+                </button>
+                <button
+                  className="review-pay-btn"
+                  onClick={() => handlePay("chuyển khoản")}
+                  style={{ background: "#2563eb" }}
+                >
+                  Thanh toán chuyển khoản
+                </button>
               </div>
-
-              <div className="review-summary-dates">
-                <div className="review-date-card">
-                  <div className="review-date-label">Nhận phòng</div>
-                  <div className="review-date-value">
-                    {booking?.check_in_date || "--"}
-                  </div>
-                  <div className="review-date-time">Từ 14:00</div>
-                </div>
-                <div className="review-date-card">
-                  <div className="review-date-label">Trả phòng</div>
-                  <div className="review-date-value">
-                    {booking?.check_out_date || "--"}
-                  </div>
-                  <div className="review-date-time">Trước 12:00</div>
-                </div>
-              </div>
-
-              <div className="review-summary-block">
-                <div className="review-summary-block-title">
-                  (1x) {room?.name || "Phòng"}
-                </div>
-                <ul className="review-summary-list">
-                  <li>
-                    👤 {booking?.num_adults || room?.max_adults || 2} người lớn
-                    {booking?.num_children ? `, ${booking.num_children} trẻ em` : ""}
-                  </li>
-                  {room?.breakfast_included && <li>Có bữa sáng</li>}
-                  {room?.amenitiesLeft?.slice(0, 3).map((a, i) => (
-                    <li key={i}>{a}</li>
-                  ))}
-                </ul>
-              </div>
-
-              <div className="review-summary-block">
-                <div className="review-summary-block-title">
-                  Khách &amp; liên hệ
-                </div>
-                <div className="review-summary-text">
-                  {booking?.guest_full_name || "--"}
-                </div>
-                <div className="review-summary-text">
-                  {booking?.guest_phone || "--"}
-                </div>
-                <div className="review-summary-text">
-                  {booking?.guest_email || "--"}
-                </div>
-                <div className="review-summary-text small">
-                  Trạng thái: {booking?.status || "--"}
-                </div>
-              </div>
-            </aside>
-          </div>
+              {booking?.status !== "cancelled" && (
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  style={{
+                    marginTop: 8,
+                    width: "100%",
+                    padding: "10px 14px",
+                    borderRadius: 8,
+                    border: "1px solid #ef4444",
+                    background: "#fff1f2",
+                    color: "#b91c1c",
+                    cursor: "pointer",
+                    fontWeight: 600,
+                  }}
+                >
+                  Hủy đặt phòng
+                </button>
+              )}
+            </section>
+          </section>
         </div>
       </main>
 

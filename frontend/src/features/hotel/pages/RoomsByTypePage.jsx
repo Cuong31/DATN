@@ -111,22 +111,22 @@ const RoomsByTypePage = ({ roomTypeId }) => {
 
   const handleBack = () => router.back();
   const handleBookRoom = (room) => {
-    const loggedIn = authenticated || isAuthenticated();
-    if (!loggedIn) {
-      router.push("/login");
-      return;
-    }
     const roomTypeId =
       room.room_type_id ||
       room.room_type?.room_type_id ||
       room.room_type?.id ||
       room.id;
     const roomInstanceId = room.room_id || room.id;
-    router.push(
+    const bookingUrl =
       `/booking?roomId=${roomTypeId}${
         roomInstanceId ? `&room=${roomInstanceId}` : ""
-      }&price=${computeDisplayPrice(room)}`
-    );
+      }&price=${computeDisplayPrice(room)}`;
+    const loggedIn = authenticated || isAuthenticated();
+    if (!loggedIn) {
+      router.push(`/login?redirect=${encodeURIComponent(bookingUrl)}`);
+      return;
+    }
+    router.push(bookingUrl);
   };
 
   const loading = loadingByType || loadingAll;
