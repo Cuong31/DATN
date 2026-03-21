@@ -9,6 +9,7 @@ except Exception:
     torch = None
 
 from .model import AddonAutoencoder
+from .features import build_numeric_vector
 
 
 def load_artifacts(artifact_dir):
@@ -18,6 +19,7 @@ def load_artifacts(artifact_dir):
     meta_path = os.path.join(artifact_dir, "feature_meta.json")
     user_pref_path = os.path.join(artifact_dir, "user_pref.json")
     version_path = os.path.join(artifact_dir, "model_version.txt")
+    cluster_stats_path = os.path.join(artifact_dir, "cluster_stats.json")
 
     if not (
         os.path.exists(model_path)
@@ -46,6 +48,10 @@ def load_artifacts(artifact_dir):
     if os.path.exists(user_pref_path):
         with open(user_pref_path, "r", encoding="utf-8") as f:
             user_pref = json.load(f)
+    cluster_stats = {}
+    if os.path.exists(cluster_stats_path):
+        with open(cluster_stats_path, "r", encoding="utf-8") as f:
+            cluster_stats = json.load(f)
     version = "dnn-v1"
     if os.path.exists(version_path):
         with open(version_path, "r", encoding="utf-8") as f:
@@ -56,11 +62,12 @@ def load_artifacts(artifact_dir):
         "centroids": centroids,
         "top_map": top_map,
         "user_pref": user_pref,
+        "cluster_stats": cluster_stats,
         "version": version,
     }
 
 
-def build_feature_vectors(selected_addons, feature_meta, room_type_id=None, guests_bucket=0, price_band=None):
+def build_feature_vectors(selected_addons, feature_meta, room_type_id=None, guests_bucket=0, price_band=None, behavior_stats=None):
     addon_vocab = feature_meta.get("addon_vocab", {})
     room_vocab = feature_meta.get("room_type_vocab", {})
     if addon_vocab and isinstance(next(iter(addon_vocab.keys())), str):
@@ -69,8 +76,10 @@ def build_feature_vectors(selected_addons, feature_meta, room_type_id=None, gues
         room_vocab = {int(k): v for k, v in room_vocab.items()}
     addon_dim = int(feature_meta.get("addon_dim", len(addon_vocab)))
     context_dim = int(feature_meta.get("context_dim", 0))
+    numeric_dim = int(feature_meta.get("numeric_dim", 0))
     guest_buckets = int(feature_meta.get("guest_buckets", 4))
     price_bands = int(feature_meta.get("price_bands", 3))
+    numeric_scaler = feature_meta.get("numeric_scaler") or {}
 
     x_addon = np.zeros(addon_dim, dtype=np.float32)
     for addon_id in selected_addons or []:
@@ -91,14 +100,18 @@ def build_feature_vectors(selected_addons, feature_meta, room_type_id=None, gues
     x_context = np.concatenate([guest_vec, room_vec, price_vec], axis=0)
     if context_dim and len(x_context) != context_dim:
         x_context = x_context[:context_dim] if len(x_context) > context_dim else np.pad(x_context, (0, context_dim - len(x_context)))
-    return x_addon, x_context
+    x_numeric = build_numeric_vector(behavior_stats, numeric_scaler)
+    if numeric_dim and len(x_numeric) != numeric_dim:
+        x_numeric = x_numeric[:numeric_dim] if len(x_numeric) > numeric_dim else np.pad(x_numeric, (0, numeric_dim - len(x_numeric)))
+    return x_addon, x_context, x_numeric
 
 
-def embed_session(model, x_addon, x_context):
+def embed_session(model, x_addon, x_context, x_numeric=None):
     if torch is None:
         return None
-    x = np.concatenate([x_addon, x_context], axis=0)
-    x_tensor = torch.tensor([x], dtype=torch.float32)
+    x_numeric = x_numeric if x_numeric is not None else np.zeros(0, dtype=np.float32)
+    x = np.concatenate([x_addon, x_context, x_numeric], axis=0)
+    x_tensor = torch.tensor(np.array([x], dtype=np.float32), dtype=torch.float32)
     emb = model.encode(x_tensor)
     return emb.cpu().numpy()[0]
 

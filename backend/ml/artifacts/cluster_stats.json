@@ -1,0 +1,1747 @@
+{
+  "4": {
+    "support": 287,
+    "room_type_counts": {
+      "6": 29,
+      "9": 40,
+      "3": 24,
+      "7": 26,
+      "1": 38,
+      "5": 33,
+      "8": 40,
+      "4": 30,
+      "2": 27
+    },
+    "top_addons": {
+      "6": [
+        {
+          "addon_id": 15,
+          "score": 0.444757,
+          "adoption_rate": 0.129673,
+          "lift": 0.744788,
+          "support": 29
+        },
+        {
+          "addon_id": 9,
+          "score": 0.277769,
+          "adoption_rate": 0.047013,
+          "lift": 0.339706,
+          "support": 29
+        },
+        {
+          "addon_id": 2,
+          "score": 0.182746,
+          "adoption_rate": 0.013839,
+          "lift": 0.083783,
+          "support": 29
+        },
+        {
+          "addon_id": 12,
+          "score": 0.17907,
+          "adoption_rate": 0.012029,
+          "lift": 0.074846,
+          "support": 29
+        },
+        {
+          "addon_id": 1,
+          "score": 0.177659,
+          "adoption_rate": 0.01815,
+          "lift": 0.058923,
+          "support": 29
+        }
+      ],
+      "9": [
+        {
+          "addon_id": 15,
+          "score": 0.422637,
+          "adoption_rate": 0.121037,
+          "lift": 0.686887,
+          "support": 40
+        },
+        {
+          "addon_id": 9,
+          "score": 0.242485,
+          "adoption_rate": 0.037878,
+          "lift": 0.238841,
+          "support": 40
+        },
+        {
+          "addon_id": 3,
+          "score": 0.225248,
+          "adoption_rate": 0.054106,
+          "lift": 0.151631,
+          "support": 40
+        },
+        {
+          "addon_id": 2,
+          "score": 0.217126,
+          "adoption_rate": 0.025683,
+          "lift": 0.176667,
+          "support": 40
+        },
+        {
+          "addon_id": 5,
+          "score": 0.210025,
+          "adoption_rate": 0.035623,
+          "lift": 0.134775,
+          "support": 40
+        }
+      ],
+      "3": [
+        {
+          "addon_id": 15,
+          "score": 0.46589,
+          "adoption_rate": 0.099493,
+          "lift": 0.870562,
+          "support": 24
+        },
+        {
+          "addon_id": 9,
+          "score": 0.357105,
+          "adoption_rate": 0.097461,
+          "lift": 0.511672,
+          "support": 24
+        },
+        {
+          "addon_id": 14,
+          "score": 0.291143,
+          "adoption_rate": 0.054659,
+          "lift": 0.370268,
+          "support": 24
+        },
+        {
+          "addon_id": 3,
+          "score": 0.263919,
+          "adoption_rate": 0.072739,
+          "lift": 0.246374,
+          "support": 24
+        },
+        {
+          "addon_id": 13,
+          "score": 0.225959,
+          "adoption_rate": 0.033026,
+          "lift": 0.192651,
+          "support": 24
+        }
+      ],
+      "7": [
+        {
+          "addon_id": 15,
+          "score": 0.392556,
+          "adoption_rate": 0.096093,
+          "lift": 0.632351,
+          "support": 26
+        },
+        {
+          "addon_id": 9,
+          "score": 0.233009,
+          "adoption_rate": 0.039169,
+          "lift": 0.204887,
+          "support": 26
+        },
+        {
+          "addon_id": 5,
+          "score": 0.231879,
+          "adoption_rate": 0.058485,
+          "lift": 0.165708,
+          "support": 26
+        },
+        {
+          "addon_id": 3,
+          "score": 0.211888,
+          "adoption_rate": 0.040677,
+          "lift": 0.131717,
+          "support": 26
+        },
+        {
+          "addon_id": 14,
+          "score": 0.206214,
+          "adoption_rate": 0.025505,
+          "lift": 0.14062,
+          "support": 26
+        }
+      ],
+      "1": [
+        {
+          "addon_id": 15,
+          "score": 0.434102,
+          "adoption_rate": 0.13569,
+          "lift": 0.69824,
+          "support": 38
+        },
+        {
+          "addon_id": 14,
+          "score": 0.238173,
+          "adoption_rate": 0.038787,
+          "lift": 0.222802,
+          "support": 38
+        },
+        {
+          "addon_id": 9,
+          "score": 0.23129,
+          "adoption_rate": 0.033836,
+          "lift": 0.208935,
+          "support": 38
+        },
+        {
+          "addon_id": 5,
+          "score": 0.218488,
+          "adoption_rate": 0.050201,
+          "lift": 0.13626,
+          "support": 38
+        },
+        {
+          "addon_id": 4,
+          "score": 0.206603,
+          "adoption_rate": 0.038939,
+          "lift": 0.117291,
+          "support": 38
+        }
+      ],
+      "5": [
+        {
+          "addon_id": 15,
+          "score": 0.410746,
+          "adoption_rate": 0.100893,
+          "lift": 0.684182,
+          "support": 33
+        },
+        {
+          "addon_id": 9,
+          "score": 0.271244,
+          "adoption_rate": 0.048061,
+          "lift": 0.316037,
+          "support": 33
+        },
+        {
+          "addon_id": 5,
+          "score": 0.217075,
+          "adoption_rate": 0.044081,
+          "lift": 0.142769,
+          "support": 33
+        },
+        {
+          "addon_id": 3,
+          "score": 0.208979,
+          "adoption_rate": 0.036072,
+          "lift": 0.130462,
+          "support": 33
+        },
+        {
+          "addon_id": 4,
+          "score": 0.20014,
+          "adoption_rate": 0.032951,
+          "lift": 0.106723,
+          "support": 33
+        }
+      ],
+      "8": [
+        {
+          "addon_id": 15,
+          "score": 0.322215,
+          "adoption_rate": 0.077333,
+          "lift": 0.432273,
+          "support": 40
+        },
+        {
+          "addon_id": 9,
+          "score": 0.23941,
+          "adoption_rate": 0.042432,
+          "lift": 0.220242,
+          "support": 40
+        },
+        {
+          "addon_id": 5,
+          "score": 0.206115,
+          "adoption_rate": 0.03606,
+          "lift": 0.120939,
+          "support": 40
+        },
+        {
+          "addon_id": 14,
+          "score": 0.199934,
+          "adoption_rate": 0.021987,
+          "lift": 0.126137,
+          "support": 40
+        },
+        {
+          "addon_id": 4,
+          "score": 0.193122,
+          "adoption_rate": 0.026001,
+          "lift": 0.096071,
+          "support": 40
+        }
+      ],
+      "4": [
+        {
+          "addon_id": 15,
+          "score": 0.40583,
+          "adoption_rate": 0.101992,
+          "lift": 0.665782,
+          "support": 30
+        },
+        {
+          "addon_id": 9,
+          "score": 0.244897,
+          "adoption_rate": 0.032723,
+          "lift": 0.256331,
+          "support": 30
+        },
+        {
+          "addon_id": 1,
+          "score": 0.201537,
+          "adoption_rate": 0.033702,
+          "lift": 0.110001,
+          "support": 30
+        },
+        {
+          "addon_id": 4,
+          "score": 0.196463,
+          "adoption_rate": 0.029562,
+          "lift": 0.100681,
+          "support": 30
+        },
+        {
+          "addon_id": 14,
+          "score": 0.193819,
+          "adoption_rate": 0.019662,
+          "lift": 0.110015,
+          "support": 30
+        }
+      ],
+      "2": [
+        {
+          "addon_id": 15,
+          "score": 0.376748,
+          "adoption_rate": 0.092432,
+          "lift": 0.586368,
+          "support": 27
+        },
+        {
+          "addon_id": 9,
+          "score": 0.249975,
+          "adoption_rate": 0.050845,
+          "lift": 0.240035,
+          "support": 27
+        },
+        {
+          "addon_id": 14,
+          "score": 0.204643,
+          "adoption_rate": 0.02118,
+          "lift": 0.143315,
+          "support": 27
+        },
+        {
+          "addon_id": 13,
+          "score": 0.196636,
+          "adoption_rate": 0.022086,
+          "lift": 0.114962,
+          "support": 27
+        },
+        {
+          "addon_id": 3,
+          "score": 0.18815,
+          "adoption_rate": 0.029304,
+          "lift": 0.073441,
+          "support": 27
+        }
+      ]
+    }
+  },
+  "3": {
+    "support": 360,
+    "room_type_counts": {
+      "9": 39,
+      "8": 32,
+      "3": 41,
+      "4": 47,
+      "6": 32,
+      "5": 47,
+      "7": 41,
+      "1": 41,
+      "2": 40
+    },
+    "top_addons": {
+      "9": [
+        {
+          "addon_id": 13,
+          "score": 0.421742,
+          "adoption_rate": 0.118346,
+          "lift": 0.688837,
+          "support": 39
+        },
+        {
+          "addon_id": 2,
+          "score": 0.250998,
+          "adoption_rate": 0.038643,
+          "lift": 0.265815,
+          "support": 39
+        },
+        {
+          "addon_id": 1,
+          "score": 0.241189,
+          "adoption_rate": 0.059331,
+          "lift": 0.19519,
+          "support": 39
+        },
+        {
+          "addon_id": 3,
+          "score": 0.227634,
+          "adoption_rate": 0.055822,
+          "lift": 0.15644,
+          "support": 39
+        },
+        {
+          "addon_id": 9,
+          "score": 0.20539,
+          "adoption_rate": 0.022685,
+          "lift": 0.143043,
+          "support": 39
+        }
+      ],
+      "8": [
+        {
+          "addon_id": 13,
+          "score": 0.378078,
+          "adoption_rate": 0.079037,
+          "lift": 0.615358,
+          "support": 32
+        },
+        {
+          "addon_id": 2,
+          "score": 0.302455,
+          "adoption_rate": 0.06846,
+          "lift": 0.382673,
+          "support": 32
+        },
+        {
+          "addon_id": 9,
+          "score": 0.228684,
+          "adoption_rate": 0.037341,
+          "lift": 0.193819,
+          "support": 32
+        },
+        {
+          "addon_id": 3,
+          "score": 0.218738,
+          "adoption_rate": 0.039031,
+          "lift": 0.15757,
+          "support": 32
+        },
+        {
+          "addon_id": 5,
+          "score": 0.211573,
+          "adoption_rate": 0.039567,
+          "lift": 0.132702,
+          "support": 32
+        }
+      ],
+      "3": [
+        {
+          "addon_id": 13,
+          "score": 0.394904,
+          "adoption_rate": 0.10648,
+          "lift": 0.621132,
+          "support": 41
+        },
+        {
+          "addon_id": 2,
+          "score": 0.262691,
+          "adoption_rate": 0.045826,
+          "lift": 0.291621,
+          "support": 41
+        },
+        {
+          "addon_id": 9,
+          "score": 0.252643,
+          "adoption_rate": 0.048302,
+          "lift": 0.253588,
+          "support": 41
+        },
+        {
+          "addon_id": 3,
+          "score": 0.206714,
+          "adoption_rate": 0.036213,
+          "lift": 0.122657,
+          "support": 41
+        },
+        {
+          "addon_id": 5,
+          "score": 0.199269,
+          "adoption_rate": 0.030793,
+          "lift": 0.107777,
+          "support": 41
+        }
+      ],
+      "4": [
+        {
+          "addon_id": 13,
+          "score": 0.366161,
+          "adoption_rate": 0.105444,
+          "lift": 0.527221,
+          "support": 47
+        },
+        {
+          "addon_id": 3,
+          "score": 0.226227,
+          "adoption_rate": 0.054071,
+          "lift": 0.15496,
+          "support": 47
+        },
+        {
+          "addon_id": 9,
+          "score": 0.220012,
+          "adoption_rate": 0.024142,
+          "lift": 0.189112,
+          "support": 47
+        },
+        {
+          "addon_id": 2,
+          "score": 0.207073,
+          "adoption_rate": 0.026517,
+          "lift": 0.141627,
+          "support": 47
+        },
+        {
+          "addon_id": 11,
+          "score": 0.196834,
+          "adoption_rate": 0.019074,
+          "lift": 0.121145,
+          "support": 47
+        }
+      ],
+      "6": [
+        {
+          "addon_id": 13,
+          "score": 0.405497,
+          "adoption_rate": 0.094011,
+          "lift": 0.679303,
+          "support": 32
+        },
+        {
+          "addon_id": 2,
+          "score": 0.234019,
+          "adoption_rate": 0.035508,
+          "lift": 0.214967,
+          "support": 32
+        },
+        {
+          "addon_id": 9,
+          "score": 0.215698,
+          "adoption_rate": 0.024174,
+          "lift": 0.174674,
+          "support": 32
+        },
+        {
+          "addon_id": 3,
+          "score": 0.203964,
+          "adoption_rate": 0.034412,
+          "lift": 0.116793,
+          "support": 32
+        },
+        {
+          "addon_id": 5,
+          "score": 0.201355,
+          "adoption_rate": 0.033386,
+          "lift": 0.109977,
+          "support": 32
+        }
+      ],
+      "5": [
+        {
+          "addon_id": 13,
+          "score": 0.434536,
+          "adoption_rate": 0.142506,
+          "lift": 0.687194,
+          "support": 47
+        },
+        {
+          "addon_id": 2,
+          "score": 0.3008,
+          "adoption_rate": 0.059776,
+          "lift": 0.393075,
+          "support": 47
+        },
+        {
+          "addon_id": 9,
+          "score": 0.24593,
+          "adoption_rate": 0.038026,
+          "lift": 0.250052,
+          "support": 47
+        },
+        {
+          "addon_id": 14,
+          "score": 0.241438,
+          "adoption_rate": 0.039593,
+          "lift": 0.232207,
+          "support": 47
+        },
+        {
+          "addon_id": 5,
+          "score": 0.238752,
+          "adoption_rate": 0.058326,
+          "lift": 0.188908,
+          "support": 47
+        }
+      ],
+      "7": [
+        {
+          "addon_id": 13,
+          "score": 0.31761,
+          "adoption_rate": 0.074493,
+          "lift": 0.42213,
+          "support": 41
+        },
+        {
+          "addon_id": 2,
+          "score": 0.257598,
+          "adoption_rate": 0.040445,
+          "lift": 0.284511,
+          "support": 41
+        },
+        {
+          "addon_id": 3,
+          "score": 0.205094,
+          "adoption_rate": 0.036212,
+          "lift": 0.117258,
+          "support": 41
+        },
+        {
+          "addon_id": 5,
+          "score": 0.201258,
+          "adoption_rate": 0.036613,
+          "lift": 0.103736,
+          "support": 41
+        },
+        {
+          "addon_id": 14,
+          "score": 0.200224,
+          "adoption_rate": 0.022787,
+          "lift": 0.125636,
+          "support": 41
+        }
+      ],
+      "1": [
+        {
+          "addon_id": 13,
+          "score": 0.376833,
+          "adoption_rate": 0.106665,
+          "lift": 0.560557,
+          "support": 41
+        },
+        {
+          "addon_id": 14,
+          "score": 0.225937,
+          "adoption_rate": 0.033404,
+          "lift": 0.191881,
+          "support": 41
+        },
+        {
+          "addon_id": 9,
+          "score": 0.218527,
+          "adoption_rate": 0.028523,
+          "lift": 0.17613,
+          "support": 41
+        },
+        {
+          "addon_id": 1,
+          "score": 0.208467,
+          "adoption_rate": 0.03866,
+          "lift": 0.124013,
+          "support": 41
+        },
+        {
+          "addon_id": 11,
+          "score": 0.202632,
+          "adoption_rate": 0.022742,
+          "lift": 0.133746,
+          "support": 41
+        }
+      ],
+      "2": [
+        {
+          "addon_id": 13,
+          "score": 0.365103,
+          "adoption_rate": 0.10187,
+          "lift": 0.530249,
+          "support": 40
+        },
+        {
+          "addon_id": 2,
+          "score": 0.234405,
+          "adoption_rate": 0.029182,
+          "lift": 0.227848,
+          "support": 40
+        },
+        {
+          "addon_id": 3,
+          "score": 0.219119,
+          "adoption_rate": 0.053093,
+          "lift": 0.13306,
+          "support": 40
+        },
+        {
+          "addon_id": 14,
+          "score": 0.200971,
+          "adoption_rate": 0.019756,
+          "lift": 0.133685,
+          "support": 40
+        },
+        {
+          "addon_id": 1,
+          "score": 0.197513,
+          "adoption_rate": 0.031642,
+          "lift": 0.100365,
+          "support": 40
+        }
+      ]
+    }
+  },
+  "2": {
+    "support": 360,
+    "room_type_counts": {
+      "8": 38,
+      "1": 53,
+      "9": 44,
+      "3": 34,
+      "5": 39,
+      "4": 40,
+      "2": 34,
+      "6": 44,
+      "7": 34
+    },
+    "top_addons": {
+      "8": [
+        {
+          "addon_id": 1,
+          "score": 0.303332,
+          "adoption_rate": 0.10237,
+          "lift": 0.323429,
+          "support": 38
+        },
+        {
+          "addon_id": 3,
+          "score": 0.222105,
+          "adoption_rate": 0.040943,
+          "lift": 0.165287,
+          "support": 38
+        },
+        {
+          "addon_id": 9,
+          "score": 0.200116,
+          "adoption_rate": 0.023784,
+          "lift": 0.123449,
+          "support": 38
+        },
+        {
+          "addon_id": 11,
+          "score": 0.189116,
+          "adoption_rate": 0.017902,
+          "lift": 0.097566,
+          "support": 38
+        },
+        {
+          "addon_id": 4,
+          "score": 0.183518,
+          "adoption_rate": 0.02021,
+          "lift": 0.074675,
+          "support": 38
+        }
+      ],
+      "1": [
+        {
+          "addon_id": 1,
+          "score": 0.347551,
+          "adoption_rate": 0.130626,
+          "lift": 0.419022,
+          "support": 53
+        },
+        {
+          "addon_id": 2,
+          "score": 0.241499,
+          "adoption_rate": 0.034306,
+          "lift": 0.242104,
+          "support": 53
+        },
+        {
+          "addon_id": 3,
+          "score": 0.236949,
+          "adoption_rate": 0.056534,
+          "lift": 0.186184,
+          "support": 53
+        },
+        {
+          "addon_id": 5,
+          "score": 0.20106,
+          "adoption_rate": 0.037426,
+          "lift": 0.101586,
+          "support": 53
+        },
+        {
+          "addon_id": 9,
+          "score": 0.188853,
+          "adoption_rate": 0.016172,
+          "lift": 0.099862,
+          "support": 53
+        }
+      ],
+      "9": [
+        {
+          "addon_id": 1,
+          "score": 0.332033,
+          "adoption_rate": 0.118438,
+          "lift": 0.389643,
+          "support": 44
+        },
+        {
+          "addon_id": 2,
+          "score": 0.219645,
+          "adoption_rate": 0.026647,
+          "lift": 0.183298,
+          "support": 44
+        },
+        {
+          "addon_id": 9,
+          "score": 0.209326,
+          "adoption_rate": 0.024297,
+          "lift": 0.153208,
+          "support": 44
+        },
+        {
+          "addon_id": 4,
+          "score": 0.200089,
+          "adoption_rate": 0.036811,
+          "lift": 0.099477,
+          "support": 44
+        },
+        {
+          "addon_id": 3,
+          "score": 0.195793,
+          "adoption_rate": 0.032927,
+          "lift": 0.092276,
+          "support": 44
+        }
+      ],
+      "3": [
+        {
+          "addon_id": 1,
+          "score": 0.378448,
+          "adoption_rate": 0.138013,
+          "lift": 0.508468,
+          "support": 34
+        },
+        {
+          "addon_id": 11,
+          "score": 0.226982,
+          "adoption_rate": 0.030564,
+          "lift": 0.200574,
+          "support": 34
+        },
+        {
+          "addon_id": 4,
+          "score": 0.22242,
+          "adoption_rate": 0.049945,
+          "lift": 0.149834,
+          "support": 34
+        },
+        {
+          "addon_id": 9,
+          "score": 0.209164,
+          "adoption_rate": 0.027842,
+          "lift": 0.146169,
+          "support": 34
+        },
+        {
+          "addon_id": 3,
+          "score": 0.202538,
+          "adoption_rate": 0.033547,
+          "lift": 0.113626,
+          "support": 34
+        }
+      ],
+      "5": [
+        {
+          "addon_id": 1,
+          "score": 0.337609,
+          "adoption_rate": 0.11347,
+          "lift": 0.417337,
+          "support": 39
+        },
+        {
+          "addon_id": 11,
+          "score": 0.225809,
+          "adoption_rate": 0.022426,
+          "lift": 0.211583,
+          "support": 39
+        },
+        {
+          "addon_id": 3,
+          "score": 0.200894,
+          "adoption_rate": 0.031128,
+          "lift": 0.112578,
+          "support": 39
+        },
+        {
+          "addon_id": 4,
+          "score": 0.180183,
+          "adoption_rate": 0.019836,
+          "lift": 0.064245,
+          "support": 39
+        },
+        {
+          "addon_id": 5,
+          "score": 0.170735,
+          "adoption_rate": 0.013627,
+          "lift": 0.044135,
+          "support": 39
+        }
+      ],
+      "4": [
+        {
+          "addon_id": 1,
+          "score": 0.360148,
+          "adoption_rate": 0.137426,
+          "lift": 0.448545,
+          "support": 40
+        },
+        {
+          "addon_id": 2,
+          "score": 0.223502,
+          "adoption_rate": 0.034151,
+          "lift": 0.182397,
+          "support": 40
+        },
+        {
+          "addon_id": 3,
+          "score": 0.216264,
+          "adoption_rate": 0.047004,
+          "lift": 0.134707,
+          "support": 40
+        },
+        {
+          "addon_id": 11,
+          "score": 0.178919,
+          "adoption_rate": 0.011778,
+          "lift": 0.074805,
+          "support": 40
+        },
+        {
+          "addon_id": 9,
+          "score": 0.178749,
+          "adoption_rate": 0.009913,
+          "lift": 0.077655,
+          "support": 40
+        }
+      ],
+      "2": [
+        {
+          "addon_id": 1,
+          "score": 0.335078,
+          "adoption_rate": 0.123257,
+          "lift": 0.390955,
+          "support": 34
+        },
+        {
+          "addon_id": 9,
+          "score": 0.248897,
+          "adoption_rate": 0.050297,
+          "lift": 0.237447,
+          "support": 34
+        },
+        {
+          "addon_id": 3,
+          "score": 0.223888,
+          "adoption_rate": 0.056756,
+          "lift": 0.142241,
+          "support": 34
+        },
+        {
+          "addon_id": 5,
+          "score": 0.205006,
+          "adoption_rate": 0.034766,
+          "lift": 0.119617,
+          "support": 34
+        },
+        {
+          "addon_id": 11,
+          "score": 0.201619,
+          "adoption_rate": 0.020007,
+          "lift": 0.135384,
+          "support": 34
+        }
+      ],
+      "6": [
+        {
+          "addon_id": 1,
+          "score": 0.311795,
+          "adoption_rate": 0.106171,
+          "lift": 0.344671,
+          "support": 44
+        },
+        {
+          "addon_id": 3,
+          "score": 0.231724,
+          "adoption_rate": 0.052114,
+          "lift": 0.17687,
+          "support": 44
+        },
+        {
+          "addon_id": 4,
+          "score": 0.189223,
+          "adoption_rate": 0.027125,
+          "lift": 0.081014,
+          "support": 44
+        },
+        {
+          "addon_id": 9,
+          "score": 0.184277,
+          "adoption_rate": 0.012612,
+          "lift": 0.091134,
+          "support": 44
+        },
+        {
+          "addon_id": 2,
+          "score": 0.175691,
+          "adoption_rate": 0.010857,
+          "lift": 0.065731,
+          "support": 44
+        }
+      ],
+      "7": [
+        {
+          "addon_id": 1,
+          "score": 0.302323,
+          "adoption_rate": 0.092718,
+          "lift": 0.337759,
+          "support": 34
+        },
+        {
+          "addon_id": 9,
+          "score": 0.20759,
+          "adoption_rate": 0.027175,
+          "lift": 0.142147,
+          "support": 34
+        },
+        {
+          "addon_id": 5,
+          "score": 0.194611,
+          "adoption_rate": 0.031865,
+          "lift": 0.090284,
+          "support": 34
+        },
+        {
+          "addon_id": 14,
+          "score": 0.192074,
+          "adoption_rate": 0.019089,
+          "lift": 0.105249,
+          "support": 34
+        },
+        {
+          "addon_id": 4,
+          "score": 0.175449,
+          "adoption_rate": 0.016727,
+          "lift": 0.054164,
+          "support": 34
+        }
+      ]
+    }
+  },
+  "0": {
+    "support": 434,
+    "room_type_counts": {
+      "3": 54,
+      "4": 53,
+      "8": 66,
+      "5": 36,
+      "7": 40,
+      "6": 54,
+      "9": 43,
+      "1": 51,
+      "2": 37
+    },
+    "top_addons": {
+      "3": [
+        {
+          "addon_id": 12,
+          "score": 0.367373,
+          "adoption_rate": 0.104177,
+          "lift": 0.533587,
+          "support": 54
+        },
+        {
+          "addon_id": 11,
+          "score": 0.34984,
+          "adoption_rate": 0.079341,
+          "lift": 0.520674,
+          "support": 54
+        },
+        {
+          "addon_id": 2,
+          "score": 0.231177,
+          "adoption_rate": 0.033011,
+          "lift": 0.21007,
+          "support": 54
+        },
+        {
+          "addon_id": 4,
+          "score": 0.211468,
+          "adoption_rate": 0.042392,
+          "lift": 0.127175,
+          "support": 54
+        },
+        {
+          "addon_id": 3,
+          "score": 0.207243,
+          "adoption_rate": 0.036551,
+          "lift": 0.123801,
+          "support": 54
+        }
+      ],
+      "4": [
+        {
+          "addon_id": 12,
+          "score": 0.393996,
+          "adoption_rate": 0.101443,
+          "lift": 0.627342,
+          "support": 53
+        },
+        {
+          "addon_id": 11,
+          "score": 0.350172,
+          "adoption_rate": 0.081523,
+          "lift": 0.51778,
+          "support": 53
+        },
+        {
+          "addon_id": 2,
+          "score": 0.271946,
+          "adoption_rate": 0.056659,
+          "lift": 0.302611,
+          "support": 53
+        },
+        {
+          "addon_id": 4,
+          "score": 0.249966,
+          "adoption_rate": 0.063602,
+          "lift": 0.216617,
+          "support": 53
+        },
+        {
+          "addon_id": 15,
+          "score": 0.249295,
+          "adoption_rate": 0.039586,
+          "lift": 0.25841,
+          "support": 53
+        }
+      ],
+      "8": [
+        {
+          "addon_id": 12,
+          "score": 0.364489,
+          "adoption_rate": 0.107066,
+          "lift": 0.518677,
+          "support": 66
+        },
+        {
+          "addon_id": 11,
+          "score": 0.287581,
+          "adoption_rate": 0.062966,
+          "lift": 0.343166,
+          "support": 66
+        },
+        {
+          "addon_id": 2,
+          "score": 0.237886,
+          "adoption_rate": 0.039465,
+          "lift": 0.220601,
+          "support": 66
+        },
+        {
+          "addon_id": 4,
+          "score": 0.224895,
+          "adoption_rate": 0.045159,
+          "lift": 0.166859,
+          "support": 66
+        },
+        {
+          "addon_id": 1,
+          "score": 0.214071,
+          "adoption_rate": 0.042776,
+          "lift": 0.135148,
+          "support": 66
+        }
+      ],
+      "5": [
+        {
+          "addon_id": 12,
+          "score": 0.457758,
+          "adoption_rate": 0.127701,
+          "lift": 0.791743,
+          "support": 36
+        },
+        {
+          "addon_id": 11,
+          "score": 0.271962,
+          "adoption_rate": 0.036079,
+          "lift": 0.340396,
+          "support": 36
+        },
+        {
+          "addon_id": 3,
+          "score": 0.226919,
+          "adoption_rate": 0.047046,
+          "lift": 0.170148,
+          "support": 36
+        },
+        {
+          "addon_id": 13,
+          "score": 0.214133,
+          "adoption_rate": 0.03212,
+          "lift": 0.154889,
+          "support": 36
+        },
+        {
+          "addon_id": 4,
+          "score": 0.202499,
+          "adoption_rate": 0.034502,
+          "lift": 0.111744,
+          "support": 36
+        }
+      ],
+      "7": [
+        {
+          "addon_id": 11,
+          "score": 0.363583,
+          "adoption_rate": 0.078072,
+          "lift": 0.568812,
+          "support": 40
+        },
+        {
+          "addon_id": 12,
+          "score": 0.304847,
+          "adoption_rate": 0.053325,
+          "lift": 0.418395,
+          "support": 40
+        },
+        {
+          "addon_id": 15,
+          "score": 0.234923,
+          "adoption_rate": 0.033644,
+          "lift": 0.221397,
+          "support": 40
+        },
+        {
+          "addon_id": 5,
+          "score": 0.226871,
+          "adoption_rate": 0.054908,
+          "lift": 0.155573,
+          "support": 40
+        },
+        {
+          "addon_id": 4,
+          "score": 0.213843,
+          "adoption_rate": 0.041963,
+          "lift": 0.135879,
+          "support": 40
+        }
+      ],
+      "6": [
+        {
+          "addon_id": 11,
+          "score": 0.380541,
+          "adoption_rate": 0.099439,
+          "lift": 0.586166,
+          "support": 54
+        },
+        {
+          "addon_id": 12,
+          "score": 0.305134,
+          "adoption_rate": 0.064193,
+          "lift": 0.399425,
+          "support": 54
+        },
+        {
+          "addon_id": 14,
+          "score": 0.241229,
+          "adoption_rate": 0.033568,
+          "lift": 0.242554,
+          "support": 54
+        },
+        {
+          "addon_id": 2,
+          "score": 0.233653,
+          "adoption_rate": 0.035353,
+          "lift": 0.214031,
+          "support": 54
+        },
+        {
+          "addon_id": 4,
+          "score": 0.223226,
+          "adoption_rate": 0.050641,
+          "lift": 0.151246,
+          "support": 54
+        }
+      ],
+      "9": [
+        {
+          "addon_id": 12,
+          "score": 0.385158,
+          "adoption_rate": 0.081137,
+          "lift": 0.635108,
+          "support": 43
+        },
+        {
+          "addon_id": 11,
+          "score": 0.356051,
+          "adoption_rate": 0.067069,
+          "lift": 0.563876,
+          "support": 43
+        },
+        {
+          "addon_id": 14,
+          "score": 0.223546,
+          "adoption_rate": 0.029469,
+          "lift": 0.191128,
+          "support": 43
+        },
+        {
+          "addon_id": 9,
+          "score": 0.222728,
+          "adoption_rate": 0.029786,
+          "lift": 0.187819,
+          "support": 43
+        },
+        {
+          "addon_id": 4,
+          "score": 0.218312,
+          "adoption_rate": 0.050203,
+          "lift": 0.135668,
+          "support": 43
+        }
+      ],
+      "1": [
+        {
+          "addon_id": 12,
+          "score": 0.322244,
+          "adoption_rate": 0.061616,
+          "lift": 0.461185,
+          "support": 51
+        },
+        {
+          "addon_id": 11,
+          "score": 0.275252,
+          "adoption_rate": 0.054121,
+          "lift": 0.318285,
+          "support": 51
+        },
+        {
+          "addon_id": 5,
+          "score": 0.217838,
+          "adoption_rate": 0.049724,
+          "lift": 0.134966,
+          "support": 51
+        },
+        {
+          "addon_id": 4,
+          "score": 0.208498,
+          "adoption_rate": 0.040242,
+          "lift": 0.121217,
+          "support": 51
+        },
+        {
+          "addon_id": 15,
+          "score": 0.206277,
+          "adoption_rate": 0.026879,
+          "lift": 0.138313,
+          "support": 51
+        }
+      ],
+      "2": [
+        {
+          "addon_id": 12,
+          "score": 0.349842,
+          "adoption_rate": 0.066926,
+          "lift": 0.543441,
+          "support": 37
+        },
+        {
+          "addon_id": 11,
+          "score": 0.326679,
+          "adoption_rate": 0.06848,
+          "lift": 0.463382,
+          "support": 37
+        },
+        {
+          "addon_id": 2,
+          "score": 0.241768,
+          "adoption_rate": 0.031728,
+          "lift": 0.247726,
+          "support": 37
+        },
+        {
+          "addon_id": 5,
+          "score": 0.209786,
+          "adoption_rate": 0.037787,
+          "lift": 0.130011,
+          "support": 37
+        },
+        {
+          "addon_id": 9,
+          "score": 0.208187,
+          "adoption_rate": 0.029592,
+          "lift": 0.139703,
+          "support": 37
+        }
+      ]
+    }
+  },
+  "1": {
+    "support": 544,
+    "room_type_counts": {
+      "1": 64,
+      "5": 62,
+      "7": 63,
+      "3": 57,
+      "8": 42,
+      "6": 65,
+      "9": 61,
+      "2": 65,
+      "4": 65
+    },
+    "top_addons": {
+      "1": [
+        {
+          "addon_id": 14,
+          "score": 0.244749,
+          "adoption_rate": 0.04168,
+          "lift": 0.239418,
+          "support": 64
+        },
+        {
+          "addon_id": 4,
+          "score": 0.238377,
+          "adoption_rate": 0.060797,
+          "lift": 0.183131,
+          "support": 64
+        },
+        {
+          "addon_id": 3,
+          "score": 0.234826,
+          "adoption_rate": 0.055154,
+          "lift": 0.18164,
+          "support": 64
+        },
+        {
+          "addon_id": 5,
+          "score": 0.233872,
+          "adoption_rate": 0.061477,
+          "lift": 0.166867,
+          "support": 64
+        },
+        {
+          "addon_id": 9,
+          "score": 0.196092,
+          "adoption_rate": 0.019185,
+          "lift": 0.118467,
+          "support": 64
+        }
+      ],
+      "5": [
+        {
+          "addon_id": 4,
+          "score": 0.256945,
+          "adoption_rate": 0.070283,
+          "lift": 0.227633,
+          "support": 62
+        },
+        {
+          "addon_id": 5,
+          "score": 0.250289,
+          "adoption_rate": 0.065909,
+          "lift": 0.213465,
+          "support": 62
+        },
+        {
+          "addon_id": 3,
+          "score": 0.240489,
+          "adoption_rate": 0.055345,
+          "lift": 0.200163,
+          "support": 62
+        },
+        {
+          "addon_id": 14,
+          "score": 0.21142,
+          "adoption_rate": 0.026595,
+          "lift": 0.155976,
+          "support": 62
+        },
+        {
+          "addon_id": 2,
+          "score": 0.192331,
+          "adoption_rate": 0.01678,
+          "lift": 0.110341,
+          "support": 62
+        }
+      ],
+      "7": [
+        {
+          "addon_id": 4,
+          "score": 0.241851,
+          "adoption_rate": 0.060371,
+          "lift": 0.195488,
+          "support": 63
+        },
+        {
+          "addon_id": 5,
+          "score": 0.229894,
+          "adoption_rate": 0.057067,
+          "lift": 0.16169,
+          "support": 63
+        },
+        {
+          "addon_id": 3,
+          "score": 0.226994,
+          "adoption_rate": 0.050606,
+          "lift": 0.163868,
+          "support": 63
+        },
+        {
+          "addon_id": 14,
+          "score": 0.222897,
+          "adoption_rate": 0.033074,
+          "lift": 0.182355,
+          "support": 63
+        },
+        {
+          "addon_id": 2,
+          "score": 0.175023,
+          "adoption_rate": 0.009406,
+          "lift": 0.066167,
+          "support": 63
+        }
+      ],
+      "3": [
+        {
+          "addon_id": 4,
+          "score": 0.234166,
+          "adoption_rate": 0.058045,
+          "lift": 0.174136,
+          "support": 57
+        },
+        {
+          "addon_id": 3,
+          "score": 0.227757,
+          "adoption_rate": 0.049649,
+          "lift": 0.168167,
+          "support": 57
+        },
+        {
+          "addon_id": 5,
+          "score": 0.222628,
+          "adoption_rate": 0.045392,
+          "lift": 0.158873,
+          "support": 57
+        },
+        {
+          "addon_id": 14,
+          "score": 0.196959,
+          "adoption_rate": 0.018185,
+          "lift": 0.123191,
+          "support": 57
+        },
+        {
+          "addon_id": 9,
+          "score": 0.183514,
+          "adoption_rate": 0.015771,
+          "lift": 0.0828,
+          "support": 57
+        }
+      ],
+      "8": [
+        {
+          "addon_id": 5,
+          "score": 0.287189,
+          "adoption_rate": 0.088159,
+          "lift": 0.295672,
+          "support": 42
+        },
+        {
+          "addon_id": 4,
+          "score": 0.279556,
+          "adoption_rate": 0.078118,
+          "lift": 0.288638,
+          "support": 42
+        },
+        {
+          "addon_id": 14,
+          "score": 0.259843,
+          "adoption_rate": 0.048366,
+          "lift": 0.277471,
+          "support": 42
+        },
+        {
+          "addon_id": 3,
+          "score": 0.202307,
+          "adoption_rate": 0.029701,
+          "lift": 0.119905,
+          "support": 42
+        },
+        {
+          "addon_id": 9,
+          "score": 0.181522,
+          "adoption_rate": 0.014959,
+          "lift": 0.077647,
+          "support": 42
+        }
+      ],
+      "6": [
+        {
+          "addon_id": 4,
+          "score": 0.284884,
+          "adoption_rate": 0.093281,
+          "lift": 0.278599,
+          "support": 65
+        },
+        {
+          "addon_id": 5,
+          "score": 0.256066,
+          "adoption_rate": 0.068953,
+          "lift": 0.227139,
+          "support": 65
+        },
+        {
+          "addon_id": 3,
+          "score": 0.239407,
+          "adoption_rate": 0.057013,
+          "lift": 0.193499,
+          "support": 65
+        },
+        {
+          "addon_id": 14,
+          "score": 0.209727,
+          "adoption_rate": 0.021977,
+          "lift": 0.158801,
+          "support": 65
+        },
+        {
+          "addon_id": 2,
+          "score": 0.200973,
+          "adoption_rate": 0.021542,
+          "lift": 0.130416,
+          "support": 65
+        }
+      ],
+      "9": [
+        {
+          "addon_id": 4,
+          "score": 0.257887,
+          "adoption_rate": 0.079287,
+          "lift": 0.214263,
+          "support": 61
+        },
+        {
+          "addon_id": 5,
+          "score": 0.25491,
+          "adoption_rate": 0.062261,
+          "lift": 0.235555,
+          "support": 61
+        },
+        {
+          "addon_id": 2,
+          "score": 0.226562,
+          "adoption_rate": 0.029293,
+          "lift": 0.201502,
+          "support": 61
+        },
+        {
+          "addon_id": 3,
+          "score": 0.226508,
+          "adoption_rate": 0.055012,
+          "lift": 0.15417,
+          "support": 61
+        },
+        {
+          "addon_id": 14,
+          "score": 0.207355,
+          "adoption_rate": 0.022981,
+          "lift": 0.14905,
+          "support": 61
+        }
+      ],
+      "2": [
+        {
+          "addon_id": 4,
+          "score": 0.238892,
+          "adoption_rate": 0.055557,
+          "lift": 0.194451,
+          "support": 65
+        },
+        {
+          "addon_id": 5,
+          "score": 0.224394,
+          "adoption_rate": 0.047019,
+          "lift": 0.161778,
+          "support": 65
+        },
+        {
+          "addon_id": 3,
+          "score": 0.212718,
+          "adoption_rate": 0.048176,
+          "lift": 0.120738,
+          "support": 65
+        },
+        {
+          "addon_id": 14,
+          "score": 0.207142,
+          "adoption_rate": 0.022148,
+          "lift": 0.149868,
+          "support": 65
+        },
+        {
+          "addon_id": 2,
+          "score": 0.169316,
+          "adoption_rate": 0.006678,
+          "lift": 0.052143,
+          "support": 65
+        }
+      ],
+      "4": [
+        {
+          "addon_id": 14,
+          "score": 0.222298,
+          "adoption_rate": 0.032441,
+          "lift": 0.181518,
+          "support": 65
+        },
+        {
+          "addon_id": 3,
+          "score": 0.215155,
+          "adoption_rate": 0.046217,
+          "lift": 0.132452,
+          "support": 65
+        },
+        {
+          "addon_id": 4,
+          "score": 0.194827,
+          "adoption_rate": 0.028521,
+          "lift": 0.097136,
+          "support": 65
+        },
+        {
+          "addon_id": 5,
+          "score": 0.187869,
+          "adoption_rate": 0.022201,
+          "lift": 0.085528,
+          "support": 65
+        },
+        {
+          "addon_id": 2,
+          "score": 0.166941,
+          "adoption_rate": 0.007871,
+          "lift": 0.04204,
+          "support": 65
+        }
+      ]
+    }
+  }
+}

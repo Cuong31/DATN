@@ -35,6 +35,7 @@ export const API_ENDPOINTS = {
   bookings: {
     list: '/bookings/',
     detail: (id) => `/bookings/${id}/`,
+    stayReview: (id) => `/bookings/${id}/stay-review/`,
     create: '/bookings/',
     update: (id) => `/bookings/${id}/`,
     delete: (id) => `/bookings/${id}/`,

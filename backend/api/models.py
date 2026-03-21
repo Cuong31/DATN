@@ -183,33 +183,6 @@ class Booking(models.Model):
     def __str__(self):
         return f"{self.guest_full_name} - {self.room_type.name if self.room_type else 'room type'}"
 
-# Payments
-class Payment(models.Model):
-    payment_id = models.AutoField(primary_key=True, db_column='id')
-    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, db_column='booking_id')
-    method = models.CharField(max_length=20, choices=[
-        ('credit_card', 'Credit Card'),
-        ('momo', 'MoMo'),
-        ('zalo', 'Zalo'),
-        ('cash', 'Cash'),
-        ('other', 'Other'),
-    ])
-    amount = models.DecimalField(max_digits=10, decimal_places=2)
-    currency = models.CharField(max_length=10, default='USD')
-    status = models.CharField(max_length=20, choices=[
-        ('pending', 'Pending'),
-        ('paid', 'Paid'),
-        ('failed', 'Failed'),
-        ('refunded', 'Refunded'),
-    ], default='pending')
-    transaction_id = models.CharField(max_length=255, blank=True, null=True)
-    paid_at = models.DateTimeField(blank=True, null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    
-    class Meta:
-        db_table = 'payments'
-        managed = False
-
 # Reviews
 class Review(models.Model):
     review_id = models.AutoField(primary_key=True, db_column='id')
@@ -233,6 +206,10 @@ class CartItem(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='cart_items')
     room_type = models.ForeignKey(RoomType, on_delete=models.SET_NULL, null=True, db_column='room_type_id')
     room = models.ForeignKey(Room, on_delete=models.SET_NULL, null=True, blank=True, db_column='room_id')
+    booking_ref = models.ForeignKey(Booking, on_delete=models.SET_NULL, null=True, blank=True, db_column='booking_ref_id', related_name='cart_items')
+    guest_full_name = models.CharField(max_length=120, blank=True, null=True)
+    guest_email = models.CharField(max_length=120, blank=True, null=True)
+    guest_phone = models.CharField(max_length=20, blank=True, null=True)
     check_in_date = models.DateField()
     check_out_date = models.DateField()
     num_adults = models.IntegerField(default=1)
@@ -260,6 +237,7 @@ class RoomHousekeeping(models.Model):
     status = models.CharField(max_length=20, choices=[
         ('clean', 'Clean'),
         ('dirty', 'Dirty'),
+        ('cleaning', 'Cleaning'),
         ('repair', 'Repair'),
     ], default='clean')
     note = models.TextField(blank=True, null=True)
@@ -339,110 +317,6 @@ class GuestIdentity(models.Model):
         managed = True
 
 
-# Admin features (managed tables)
-class PaymentMethod(models.Model):
-    code = models.CharField(max_length=30, unique=True)
-    name = models.CharField(max_length=120)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = 'admin_payment_methods'
-        managed = True
-
-
-class Invoice(models.Model):
-    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, db_column='booking_id', related_name='invoices')
-    invoice_number = models.CharField(max_length=50, unique=True)
-    amount = models.DecimalField(max_digits=10, decimal_places=2)
-    status = models.CharField(max_length=20, choices=[
-        ('issued', 'Issued'),
-        ('paid', 'Paid'),
-        ('cancelled', 'Cancelled'),
-    ], default='issued')
-    issued_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'admin_invoices'
-        managed = True
-
-
-class Refund(models.Model):
-    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, db_column='booking_id', related_name='refunds')
-    amount = models.DecimalField(max_digits=10, decimal_places=2)
-    reason = models.TextField(blank=True, null=True)
-    status = models.CharField(max_length=20, choices=[
-        ('pending', 'Pending'),
-        ('approved', 'Approved'),
-        ('rejected', 'Rejected'),
-    ], default='pending')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'admin_refunds'
-        managed = True
-
-
-class Voucher(models.Model):
-    code = models.CharField(max_length=50, unique=True)
-    description = models.TextField(blank=True, null=True)
-    discount_type = models.CharField(max_length=20, choices=[
-        ('percent', 'Percent'),
-        ('fixed', 'Fixed'),
-    ])
-    value = models.DecimalField(max_digits=10, decimal_places=2)
-    max_discount = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
-    min_total = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
-    start_date = models.DateField(blank=True, null=True)
-    end_date = models.DateField(blank=True, null=True)
-    usage_limit = models.IntegerField(default=0)
-    used_count = models.IntegerField(default=0)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = 'admin_vouchers'
-        managed = True
-
-
-class Promotion(models.Model):
-    name = models.CharField(max_length=120)
-    description = models.TextField(blank=True, null=True)
-    discount_type = models.CharField(max_length=20, choices=[
-        ('percent', 'Percent'),
-        ('fixed', 'Fixed'),
-    ])
-    value = models.DecimalField(max_digits=10, decimal_places=2)
-    start_date = models.DateField(blank=True, null=True)
-    end_date = models.DateField(blank=True, null=True)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = 'admin_promotions'
-        managed = True
-
-
-class CancellationPolicy(models.Model):
-    name = models.CharField(max_length=120)
-    description = models.TextField(blank=True, null=True)
-    hours_before_checkin = models.IntegerField(default=0)
-    refund_percent = models.IntegerField(default=0)
-    is_active = models.BooleanField(default=True)
-
-    class Meta:
-        db_table = 'admin_cancellation_policies'
-        managed = True
-
-
-class SystemConfig(models.Model):
-    key = models.CharField(max_length=80, unique=True)
-    value = models.TextField(blank=True, null=True)
-    description = models.TextField(blank=True, null=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = 'admin_system_config'
-        managed = True
-
-
 class AuditLog(models.Model):
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
     module = models.CharField(max_length=50)
@@ -454,54 +328,6 @@ class AuditLog(models.Model):
     class Meta:
         db_table = 'admin_audit_logs'
         managed = True
-
-
-class BookingItem(models.Model):
-    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, db_column='booking_id', related_name='items')
-    room_type = models.ForeignKey(RoomType, on_delete=models.CASCADE, db_column='room_type_id')
-    quantity = models.IntegerField(default=1)
-    adults = models.IntegerField(default=1)
-    children = models.IntegerField(default=0)
-    subtotal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    currency = models.CharField(max_length=10, default='VND')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'booking_items'
-        managed = True
-        indexes = [
-            models.Index(fields=['booking'], name='idx_booking_items_booking'),
-            models.Index(fields=['room_type'], name='idx_booking_items_roomtype'),
-        ]
-
-
-class BookingItemNight(models.Model):
-    booking_item = models.ForeignKey(BookingItem, on_delete=models.CASCADE, db_column='booking_item_id', related_name='nights')
-    date = models.DateField()
-    price_per_night = models.DecimalField(max_digits=12, decimal_places=2)
-    currency = models.CharField(max_length=10, default='VND')
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'booking_item_nights'
-        managed = True
-        unique_together = [['booking_item', 'date']]
-        indexes = [
-            models.Index(fields=['date'], name='idx_nights_date'),
-        ]
-
-
-class BookingRoom(models.Model):
-    booking_item = models.ForeignKey(BookingItem, on_delete=models.CASCADE, db_column='booking_item_id', related_name='room_assignments')
-    room = models.ForeignKey(Room, on_delete=models.CASCADE, db_column='room_id')
-    assigned_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        db_table = 'booking_rooms'
-        managed = True
-        indexes = [
-            models.Index(fields=['room'], name='idx_booking_rooms_room'),
-        ]
 
 
 class InventoryRoomTypeDate(models.Model):
@@ -519,25 +345,6 @@ class InventoryRoomTypeDate(models.Model):
         unique_together = [['room_type', 'date']]
         indexes = [
             models.Index(fields=['date'], name='idx_inventory_date'),
-        ]
-
-
-class BookingStatusHistory(models.Model):
-    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, db_column='booking_id', related_name='status_history')
-    from_status = models.CharField(max_length=20, blank=True, null=True)
-    to_status = models.CharField(max_length=20)
-    changed_at = models.DateTimeField(auto_now_add=True)
-    changed_by_user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-        db_column='changed_by_user_id'
-    )
-    note = models.TextField(blank=True, null=True)
-
-    class Meta:
-        db_table = 'booking_status_history'
-        managed = True
-        indexes = [
-            models.Index(fields=['booking'], name='idx_bsh_booking'),
         ]
 
 

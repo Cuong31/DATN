@@ -4,8 +4,27 @@ const BASE = "/user-profiles/";
 
 export const listUsers = async () => {
   try {
-    const res = await apiClient.get(BASE);
-    return { success: true, data: res.data };
+    const results = [];
+    let url = BASE;
+
+    while (url) {
+      const res = await apiClient.get(url);
+      const data = res.data;
+
+      if (Array.isArray(data)) {
+        return { success: true, data };
+      }
+
+      if (data?.results) {
+        results.push(...data.results);
+        url = data.next;
+        continue;
+      }
+
+      return { success: true, data };
+    }
+
+    return { success: true, data: results };
   } catch (error) {
     return { success: false, error: error.response?.data || error.message };
   }

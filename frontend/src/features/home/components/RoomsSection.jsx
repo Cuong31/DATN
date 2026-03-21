@@ -8,8 +8,18 @@ const RoomsSection = ({
   nameFilter = "",
   selectedFeatures = [],
   selectedTypes = [],
+  guestFilter = 1,
+  searchContext = null,
 }) => {
-  const { rooms, loading, error } = useRooms();
+  const roomQueryParams = useMemo(
+    () => ({
+      ...(searchContext?.checkIn ? { check_in: searchContext.checkIn } : {}),
+      ...(searchContext?.checkOut ? { check_out: searchContext.checkOut } : {}),
+      ...(guestFilter ? { guests: guestFilter } : {}),
+    }),
+    [searchContext?.checkIn, searchContext?.checkOut, guestFilter]
+  );
+  const { rooms, loading, error } = useRooms(roomQueryParams);
 
   // Chỉ fallback sang data mẫu khi gọi API lỗi; nếu API trả rỗng thì không hiển thị
   const displayRoomsRaw =
@@ -69,6 +79,10 @@ const RoomsSection = ({
         selectedTypes.length === 0 ||
         selectedTypes.includes((room.type || "").trim());
 
+      const roomGuestCapacity = Number(room.max_adults || room.beds || 0);
+      const matchesGuests =
+        !guestFilter || roomGuestCapacity <= 0 || roomGuestCapacity >= Number(guestFilter);
+
       const featurePool = [
         room.description,
         ...(room.tags || []),
@@ -85,7 +99,7 @@ const RoomsSection = ({
           featurePool.some((text) => text.includes(feature.toLowerCase()))
         );
 
-      return matchesName && matchesFeature && matchesType;
+      return matchesName && matchesFeature && matchesType && matchesGuests;
     });
     return filtered.map((room, idx) => ({
       ...room,
@@ -129,7 +143,7 @@ const RoomsSection = ({
       >
         {roomsToShow.map((room) => (
           <div key={room.id} style={{ scrollSnapAlign: "start" }}>
-            <RoomCard room={room} />
+            <RoomCard room={room} searchContext={searchContext} />
           </div>
         ))}
       </div>

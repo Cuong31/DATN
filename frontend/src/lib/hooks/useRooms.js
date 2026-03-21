@@ -9,6 +9,7 @@ export const useRooms = (initialParams = {}) => {
   const [rooms, setRooms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const paramsKey = JSON.stringify(initialParams || {});
 
   const fetchRooms = async (params = {}) => {
     setLoading(true);
@@ -24,13 +25,13 @@ export const useRooms = (initialParams = {}) => {
 
   useEffect(() => {
     fetchRooms(initialParams);
-  }, []);
+  }, [paramsKey]);
 
   return {
     rooms,
     loading,
     error,
-    refetch: () => fetchRooms(initialParams),
+    refetch: (params = initialParams) => fetchRooms(params),
     search: async (searchParams) => {
       setLoading(true);
       setError(null);

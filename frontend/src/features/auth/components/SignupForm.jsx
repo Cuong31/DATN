@@ -17,9 +17,16 @@ const SignupForm = () => {
     setLoading(true);
 
     const formData = new FormData(e.target);
+    const fullName = formData.get("fullName")?.trim();
     const email = formData.get("email")?.trim();
     const password = formData.get("password")?.trim();
     const confirmPassword = formData.get("confirmPassword")?.trim();
+
+    if (!fullName) {
+      setError("Vui lòng nhập họ và tên");
+      setLoading(false);
+      return;
+    }
 
     // Validate passwords match
     if (password !== confirmPassword) {
@@ -29,6 +36,7 @@ const SignupForm = () => {
     }
 
     const result = await register({
+      full_name: fullName,
       email,
       password,
       password_confirm: confirmPassword,
@@ -53,6 +61,8 @@ const SignupForm = () => {
           errorMessage = result.error.message;
         } else if (result.error.detail) {
           errorMessage = result.error.detail;
+        } else if (result.error.full_name) {
+          errorMessage = Array.isArray(result.error.full_name) ? result.error.full_name[0] : result.error.full_name;
         } else if (result.error.email) {
           errorMessage = Array.isArray(result.error.email) ? result.error.email[0] : result.error.email;
         } else if (result.error.password) {
@@ -75,6 +85,20 @@ const SignupForm = () => {
 
   return (
     <form className="auth-form" onSubmit={handleSubmit}>
+      <div className="auth-field">
+        <label htmlFor="signup-full-name" className="auth-label">
+          Họ và tên
+        </label>
+        <input
+          id="signup-full-name"
+          name="fullName"
+          type="text"
+          className="auth-input"
+          placeholder="Nguyễn Văn A"
+          required
+        />
+      </div>
+
       <div className="auth-field">
         <label htmlFor="signup-email" className="auth-label">
           Email

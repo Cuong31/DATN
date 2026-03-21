@@ -25,5 +25,10 @@ class Command(BaseCommand):
             k_values=k_values or (4, 5, 6),
             records_limit=options["records_limit"],
         )
-        self.stdout.write(self.style.SUCCESS(f"Exported artifacts to {result['output_dir']}"))
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Exported artifacts to {result['output_dir']} "
+                f"(records={result['records']}, clusters={result['clusters']}, silhouette={result.get('silhouette')})"
+            )
+        )
 

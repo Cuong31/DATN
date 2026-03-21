@@ -1,9 +1,7 @@
-from collections import Counter
-from typing import Dict, List, Tuple
-
 import numpy as np
 
-from api.models import AddonEvent, BookingSession, RoomType
+from api.models import Addon, AddonEvent, BookingSession, RoomType
+from .features import BEHAVIOR_FEATURE_NAMES, build_behavior_stats, build_numeric_vector, fit_numeric_scaler
 
 
 END_SESSION_STATUSES = {"confirmed", "cancelled", "expired"}
@@ -91,16 +89,31 @@ def collect_training_records(limit=100):
             "guests_bucket": _guests_bucket(num_adults, num_children),
             "price_band": _price_band_from_room_type(room_type),
             "user_id": session.user_id,
+            "session_created_at": session.created_at,
+            "behavior_stats": build_behavior_stats(
+                user_id=session.user_id,
+                session_id=session.session_id,
+                as_of=session.created_at,
+            ),
         })
     return records
 
 
-def build_addon_vocab(records, addon_dim=23):
-    counter = Counter()
-    for rec in records:
-        counter.update(rec["addons_final"])
-    most_common = [aid for aid, _ in counter.most_common(addon_dim)]
-    return {addon_id: idx for idx, addon_id in enumerate(most_common)}
+def build_addon_vocab(records, addon_ids=None):
+    active_addon_ids = list(addon_ids or [])
+    if not active_addon_ids:
+        active_addon_ids = list(
+            Addon.objects
+            .filter(is_active=True)
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+    if active_addon_ids:
+        return {int(addon_id): idx for idx, addon_id in enumerate(active_addon_ids)}
+
+    # Fallback for empty DBs or test fixtures without active addons.
+    observed_ids = sorted({addon_id for rec in records for addon_id in rec["addons_final"]})
+    return {int(addon_id): idx for idx, addon_id in enumerate(observed_ids)}
 
 
 def build_room_type_vocab(records):
@@ -113,8 +126,10 @@ def vectorize_records(records, addon_vocab, room_type_vocab):
     room_dim = len(room_type_vocab)
     guest_dim = 4
     price_dim = 3
+    scaler_meta = fit_numeric_scaler(records, feature_names=BEHAVIOR_FEATURE_NAMES)
     x_addon = []
     x_context = []
+    x_numeric = []
     meta = []
     for rec in records:
         addon_vec = np.zeros(addon_dim, dtype=np.float32)
@@ -131,19 +146,23 @@ def vectorize_records(records, addon_vocab, room_type_vocab):
         if rec["price_band"] is not None:
             price_vec[int(rec["price_band"])] = 1.0
         ctx = np.concatenate([guest_vec, room_vec, price_vec], axis=0)
+        numeric_vec = build_numeric_vector(rec.get("behavior_stats"), scaler_meta)
         x_addon.append(addon_vec)
         x_context.append(ctx)
+        x_numeric.append(numeric_vec)
         meta.append(rec)
-    return np.array(x_addon), np.array(x_context), meta
+    return np.array(x_addon), np.array(x_context), np.array(x_numeric), meta, scaler_meta
 
 
-def build_feature_meta(addon_vocab, room_type_vocab):
+def build_feature_meta(addon_vocab, room_type_vocab, scaler_meta=None):
     return {
         "addon_vocab": addon_vocab,
         "room_type_vocab": room_type_vocab,
         "addon_dim": len(addon_vocab),
         "context_dim": 4 + len(room_type_vocab) + 3,
+        "numeric_dim": len((scaler_meta or {}).get("feature_names") or []),
         "guest_buckets": 4,
         "price_bands": 3,
+        "numeric_scaler": scaler_meta or {"feature_names": [], "means": [], "stds": []},
     }
 

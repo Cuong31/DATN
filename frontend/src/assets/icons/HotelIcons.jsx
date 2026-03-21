@@ -250,3 +250,32 @@ export const HotelIcons = {
   currency_exchange: MoneyIcon,
   babysitting: BabyIcon,
 };
+
+const HOTEL_ICON_CODE_ALIASES = {
+  "free-wi-fi": "wifi",
+  "air-conditioning": "air_conditioning",
+  "flat-screen-tv": "tv",
+  "mini-bar": "mini_bar",
+  "work-desk": "work_desk",
+  "hair-dryer": "hair_dryer",
+  "electric-kettle": "kettle",
+  "private-bathroom": "private_bathroom",
+  "room-service": "room_service",
+  "24-7-front-desk": "front_desk",
+  "bar-lounge": "bar_lounge",
+  "swimming-pool": "swimming_pool",
+  "spa-massage": "spa",
+  "free-parking": "free_parking",
+  "high-security-surveillance": "security_cctv",
+  "private-cinema-room": "private_cinema",
+  "gym-fitness-center": "gym",
+  "business-meeting-rooms": "business_meeting",
+  "currency-exchange-service": "currency_exchange",
+  "babysitting-service": "babysitting",
+};
+
+export const getHotelIconByCode = (code) => {
+  const raw = String(code || "").trim();
+  if (!raw) return null;
+  return HotelIcons[raw] || HotelIcons[HOTEL_ICON_CODE_ALIASES[raw]] || null;
+};

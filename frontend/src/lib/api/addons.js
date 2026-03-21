@@ -28,6 +28,31 @@ export const getAvailableAddons = async (params) => {
   }
 };
 
+export const listAddons = async () => {
+  try {
+    const rows = [];
+    let nextUrl = `${API_ENDPOINTS.addons.list}?page_size=500`;
+
+    while (nextUrl) {
+      const response = await apiClient.get(nextUrl);
+      const data = response.data;
+      if (Array.isArray(data)) {
+        rows.push(...data);
+        nextUrl = null;
+      } else if (Array.isArray(data?.results)) {
+        rows.push(...data.results);
+        nextUrl = data.next || null;
+      } else {
+        nextUrl = null;
+      }
+    }
+
+    return { success: true, data: rows };
+  } catch (error) {
+    return { success: false, error: error.response?.data || error.message };
+  }
+};
+
 export const getAddonRecommendations = async (params) => {
   try {
     const response = await apiClient.get(API_ENDPOINTS.addons.recommendations, { params });

@@ -42,6 +42,19 @@ export function formatMoney(value, currency = "USD") {
   return `${Number(value).toFixed(2)} ${currency}`;
 }
 
+export function sanitizeSurchargeLabel(label) {
+  const raw = String(label || "").trim();
+  if (!raw) return "";
+  return raw
+    .replace(/\(\s*\+\s*\$\s*[\d.,]+\s*\)/gi, "")
+    .replace(/\$\s*[\d.,]+/g, "")
+    .replace(/\(\s*usd\s*[\d.,]+\s*\)/gi, "")
+    .replace(/\bUSD\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/[;,]\s*$/g, "")
+    .trim();
+}
+
 export function computeTotal({ pricePerNight, nights = 1, fees = 0 }) {
   if (pricePerNight === null || pricePerNight === undefined) return null;
   return Number(pricePerNight) * Number(nights) + Number(fees);

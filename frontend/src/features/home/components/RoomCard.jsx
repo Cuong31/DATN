@@ -1,7 +1,7 @@
 "use client";
 import React from "react";
 import { useRouter } from "next/navigation";
-import { computeDisplayPrice, formatRoomPrice } from "../../../lib/utils/pricing";
+import { computeDisplayPrice, formatRoomPrice, sanitizeSurchargeLabel } from "../../../lib/utils/pricing";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import { isAuthenticated } from "../../../lib/api/auth";
 
@@ -14,6 +14,7 @@ const RoomCard = ({
   onView,
   onSelect,
   selected = false,
+  searchContext = null,
 }) => {
   const router = useRouter();
   const { authenticated } = useAuth();
@@ -33,11 +34,27 @@ const RoomCard = ({
     room.view ||
     (room.meta && room.meta.view) ||
     "phụ thu thêm";
+  const displayDeltaLabel = sanitizeSurchargeLabel(deltaLabel) || "phụ thu thêm";
 
   const handleBookNow = () => {
-    const bookingUrl = `/booking?roomId=${roomTypeId}${
-      roomInstanceId ? `&room=${roomInstanceId}` : ""
-    }&name=${encodeURIComponent(room.name)}&price=${displayPrice}`;
+    const searchParams = new URLSearchParams({
+      roomId: String(roomTypeId),
+      name: room.name,
+      price: String(displayPrice),
+    });
+    if (roomInstanceId) {
+      searchParams.set("room", String(roomInstanceId));
+    }
+    if (searchContext?.checkIn) {
+      searchParams.set("checkIn", searchContext.checkIn);
+    }
+    if (searchContext?.checkOut) {
+      searchParams.set("checkOut", searchContext.checkOut);
+    }
+    if (searchContext?.guests) {
+      searchParams.set("guests", String(searchContext.guests));
+    }
+    const bookingUrl = `/booking?${searchParams.toString()}`;
     const loggedIn = authenticated || isAuthenticated();
     if (!loggedIn) {
       router.push(`/login?redirect=${encodeURIComponent(bookingUrl)}`);
@@ -55,7 +72,20 @@ const RoomCard = ({
       onView();
       return;
     }
-    router.push(`/hotel/${roomTypeId}/rooms`);
+    const roomParams = new URLSearchParams();
+    if (searchContext?.checkIn) {
+      roomParams.set("checkIn", searchContext.checkIn);
+    }
+    if (searchContext?.checkOut) {
+      roomParams.set("checkOut", searchContext.checkOut);
+    }
+    if (searchContext?.guests) {
+      roomParams.set("guests", String(searchContext.guests));
+    }
+    const roomListUrl = roomParams.toString()
+      ? `/hotel/${roomTypeId}/rooms?${roomParams.toString()}`
+      : `/hotel/${roomTypeId}/rooms`;
+    router.push(roomListUrl);
   };
 
   return (
@@ -93,7 +123,7 @@ const RoomCard = ({
         </div>
         {delta ? (
           <div style={{ color: "#4b5563", fontSize: 13, marginTop: 4 }}>
-            Phụ thu {deltaLabel}: +{formatRoomPrice(delta, room?.currency)} (đã cộng vào giá hiển thị)
+            Phụ thu {displayDeltaLabel}: +{formatRoomPrice(delta, room?.currency)} (đã cộng vào giá hiển thị)
           </div>
         ) : null}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

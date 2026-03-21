@@ -1,43 +1,55 @@
 // src/features/home/components/AmenitiesSection.jsx
-import React from "react";
-import { HotelIcons } from "../../../assets/icons/HotelIcons";
+"use client";
 
-/**
- * Danh sách tiện ích hiển thị trên Home
- * code phải khớp với cột `code` trong bảng `amenities`
- */
-const AMENITIES = [
-  // Room amenities
-  { code: "wifi",              label: "Wi-Fi miễn phí" },
-  { code: "air_conditioning",  label: "Điều hòa" },
-  { code: "tv",                label: "TV màn hình phẳng" },
-  { code: "mini_bar",          label: "Minibar" },
-  { code: "work_desk",         label: "Bàn làm việc" },
-  { code: "hair_dryer",        label: "Máy sấy tóc" },
-  { code: "wardrobe",          label: "Tủ quần áo" },
-  { code: "kettle",            label: "Ấm siêu tốc" },
-  { code: "private_bathroom",  label: "Phòng tắm riêng" },
-  { code: "room_service",      label: "Dịch vụ phòng" },
+import React, { useMemo } from "react";
+import { getHotelIconByCode } from "../../../assets/icons/HotelIcons";
+import { useAmenities } from "../../../lib/hooks/useAmenities";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
 
-  // Hotel-level
-  { code: "front_desk",        label: "Lễ tân 24/7" },
-  { code: "restaurant",        label: "Nhà hàng" },
-  { code: "bar_lounge",        label: "Quầy bar / Lounge" },
-  { code: "swimming_pool",     label: "Hồ bơi" },
-  { code: "spa",               label: "Spa & massage" },
-  { code: "free_parking",      label: "Bãi đỗ xe miễn phí" },
-  { code: "elevator",          label: "Thang máy" },
-  { code: "security_cctv",     label: "An ninh giám sát cao" },
-
-  // Special services
-  { code: "private_cinema",    label: "Phòng chiếu phim riêng" },
-  { code: "gym",               label: "Phòng gym / thể hình" },
-  { code: "business_meeting",  label: "Phòng họp & kinh doanh" },
-  { code: "currency_exchange", label: "Dịch vụ đổi tiền" },
-  { code: "babysitting",       label: "Dịch vụ trông trẻ" },
+const FALLBACK_AMENITY_CODES = [
+  "free-wi-fi",
+  "air-conditioning",
+  "flat-screen-tv",
+  "mini-bar",
+  "work-desk",
+  "hair-dryer",
+  "wardrobe",
+  "electric-kettle",
+  "private-bathroom",
+  "room-service",
+  "24-7-front-desk",
+  "restaurant",
+  "bar-lounge",
+  "swimming-pool",
+  "spa-massage",
+  "free-parking",
+  "elevator",
+  "high-security-surveillance",
+  "private-cinema-room",
+  "gym-fitness-center",
+  "business-meeting-rooms",
+  "currency-exchange-service",
+  "babysitting-service",
 ];
 
 const AmenitiesSection = () => {
+  const { amenities: dbAmenities, loading, error } = useAmenities();
+
+  const amenities = useMemo(() => {
+    if (Array.isArray(dbAmenities) && dbAmenities.length > 0) {
+      return dbAmenities
+        .filter((item) => item?.code && item?.name)
+        .map((item) => ({
+          code: item.code,
+          label: translateAmenityLabel(item.name),
+        }));
+    }
+    return FALLBACK_AMENITY_CODES.map((code) => ({
+      code,
+      label: translateAmenityLabel(code.replaceAll("-", " ")),
+    }));
+  }, [dbAmenities]);
+
   return (
     <section className="amenities-section">
       <div className="amenities-container">
@@ -47,9 +59,20 @@ const AmenitiesSection = () => {
           dịch vụ phòng đến phòng chiếu phim riêng, phòng gym, trung tâm hội họp, đổi tiền và trông trẻ.
         </p>
 
+        {loading ? (
+          <p className="amenities-subtitle" style={{ marginTop: 8 }}>
+            Đang tải danh sách tiện ích từ hệ thống...
+          </p>
+        ) : null}
+        {error && (!dbAmenities || dbAmenities.length === 0) ? (
+          <p className="amenities-subtitle" style={{ marginTop: 8 }}>
+            Không tải được dữ liệu trực tiếp, đang dùng danh sách dự phòng.
+          </p>
+        ) : null}
+
         <div className="amenities-grid">
-          {AMENITIES.map((item) => {
-            const IconComponent = HotelIcons[item.code];
+          {amenities.map((item) => {
+            const IconComponent = getHotelIconByCode(item.code);
             return (
               <div key={item.code} className="amenity-card">
                 <div className="amenity-icon-svg">

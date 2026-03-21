@@ -118,16 +118,16 @@ class Command(BaseCommand):
 
         # Ensure base add-ons exist
         base_addons = [
-            ("Bua sang buffet", "meal", 180000),
-            ("Don tien san bay", "transport", 320000),
-            ("Spa thu gian", "wellness", 450000),
-            ("Giat ui nhanh", "laundry", 120000),
-            ("Late check-out", "time", 220000),
-            ("Don phong uu tien", "service", 150000),
+            ("Bữa sáng", "meal", 150000),
+            ("Đưa đón sân bay", "transport", 400000),
+            ("Spa thư giãn", "wellness", 350000),
+            ("Giặt ủi nhanh", "laundry", 120000),
+            ("Trả phòng muộn", "time", 200000),
+            ("Dọn phòng ưu tiên", "service", 150000),
             ("Nâng cấp phòng", "upgrade", 500000),
-            ("Set dinner", "meal", 390000),
-            ("Xe dua don noi thanh", "transport", 250000),
-            ("Trang tri sinh nhat", "experience", 280000),
+            ("Set ăn tối", "meal", 390000),
+            ("Xe đưa đón nội thành", "transport", 250000),
+            ("Trang trí sinh nhật", "experience", 280000),
         ]
         addons = []
         for name, addon_type, price in base_addons:

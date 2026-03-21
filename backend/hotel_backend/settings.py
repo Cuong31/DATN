@@ -83,6 +83,9 @@ DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
         'NAME': os.environ.get('SQLITE_PATH', DEFAULT_SQLITE_PATH),
+        'OPTIONS': {
+            'timeout': float(os.environ.get('SQLITE_TIMEOUT_SECONDS', '5')),
+        },
     }
 }
 

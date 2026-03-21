@@ -1,20 +1,32 @@
 "use client";
 import React, { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Navbar from "../../../shared/components/layout/Navbar";
 import Footer from "../../../shared/components/layout/Footer";
 import { useRooms, useRoomsByType } from "../../../lib/hooks/useRooms";
 import { rooms as fallbackRooms } from "../../../data/roomsData";
 import RoomCard from "../../home/components/RoomCard";
-import { computeDisplayPrice, formatRoomPrice } from "../../../lib/utils/pricing";
+import { computeDisplayPrice, formatRoomPrice, sanitizeSurchargeLabel } from "../../../lib/utils/pricing";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import { isAuthenticated } from "../../../lib/api/auth";
 
 const RoomsByTypePage = ({ roomTypeId }) => {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { authenticated } = useAuth();
   const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [sort, setSort] = useState("priceAsc");
+  const checkInParam = searchParams.get("checkIn") || "";
+  const checkOutParam = searchParams.get("checkOut") || "";
+  const guestsParam = searchParams.get("guests") || "";
+  const searchContext = useMemo(
+    () => ({
+      checkIn: checkInParam,
+      checkOut: checkOutParam,
+      guests: guestsParam ? Number(guestsParam) : undefined,
+    }),
+    [checkInParam, checkOutParam, guestsParam]
+  );
 
   // Fetch physical rooms by type from API (preferred)
   const {
@@ -117,10 +129,23 @@ const RoomsByTypePage = ({ roomTypeId }) => {
       room.room_type?.id ||
       room.id;
     const roomInstanceId = room.room_id || room.id;
-    const bookingUrl =
-      `/booking?roomId=${roomTypeId}${
-        roomInstanceId ? `&room=${roomInstanceId}` : ""
-      }&price=${computeDisplayPrice(room)}`;
+    const bookingParams = new URLSearchParams({
+      roomId: String(roomTypeId),
+      price: String(computeDisplayPrice(room)),
+    });
+    if (roomInstanceId) {
+      bookingParams.set("room", String(roomInstanceId));
+    }
+    if (checkInParam) {
+      bookingParams.set("checkIn", checkInParam);
+    }
+    if (checkOutParam) {
+      bookingParams.set("checkOut", checkOutParam);
+    }
+    if (guestsParam) {
+      bookingParams.set("guests", guestsParam);
+    }
+    const bookingUrl = `/booking?${bookingParams.toString()}`;
     const loggedIn = authenticated || isAuthenticated();
     if (!loggedIn) {
       router.push(`/login?redirect=${encodeURIComponent(bookingUrl)}`);
@@ -143,6 +168,9 @@ const RoomsByTypePage = ({ roomTypeId }) => {
     roomsWithImages[0]?.name ||
     (selectedRoom?.room_type?.name || selectedRoom?.name) ||
     `loại #${roomTypeId}`;
+  const selectedDeltaLabel = sanitizeSurchargeLabel(
+    selectedRoom?.feature || selectedRoom?.view || "bổ sung"
+  ) || "bổ sung";
 
   return (
     <div className="rooms-by-type-page">
@@ -244,6 +272,7 @@ const RoomsByTypePage = ({ roomTypeId }) => {
                 showBookButton={false}
                 showViewButton={false}
                 cardClickable={false}
+                searchContext={searchContext}
                 onSelect={() => setSelectedRoomId(room.room_id || room.id)}
                 selected={
                   (room.room_id || room.id) ===
@@ -277,7 +306,7 @@ const RoomsByTypePage = ({ roomTypeId }) => {
                 </div>
                 {selectedRoom.price_delta ? (
                   <div style={{ color: "#4b5563", marginTop: 4, fontSize: 13 }}>
-                    Phụ thu {selectedRoom.feature || selectedRoom.view || "bổ sung"}: +{formatRoomPrice(selectedRoom.price_delta, selectedRoom?.currency)} (đã cộng)
+                    Phụ thu {selectedDeltaLabel}: +{formatRoomPrice(selectedRoom.price_delta, selectedRoom?.currency)} (đã cộng)
                   </div>
                 ) : null}
                 <div style={{ color: "#4b5563", marginTop: 4 }}>

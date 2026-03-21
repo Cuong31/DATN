@@ -1221,6 +1221,11 @@ button {
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.04);
 }
 
+.review-layout .review-unified-section {
+  max-width: 100%;
+  margin: 0;
+}
+
 /* LEFT */
 
 .review-left {

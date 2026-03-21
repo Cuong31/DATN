@@ -32,7 +32,7 @@ class Command(BaseCommand):
                 Addon.objects.create(name="Bữa sáng", type="meal", pricing_model="once", price=150000, currency="VND"),
                 Addon.objects.create(name="Giường phụ", type="comfort", pricing_model="once", price=300000, currency="VND"),
                 Addon.objects.create(name="Đưa đón sân bay", type="transport", pricing_model="once", price=400000, currency="VND"),
-                Addon.objects.create(name="Late checkout", type="time", pricing_model="once", price=200000, currency="VND"),
+                Addon.objects.create(name="Trả phòng muộn", type="time", pricing_model="once", price=200000, currency="VND"),
                 Addon.objects.create(name="Spa thư giãn", type="wellness", pricing_model="once", price=350000, currency="VND"),
             ]
 

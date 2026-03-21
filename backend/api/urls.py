@@ -21,13 +21,6 @@ router.register(r'staff-housekeeping', views.RoomHousekeepingViewSet, basename='
 router.register(r'staff-payments', views.StaffPaymentViewSet, basename='staff-payment')
 router.register(r'staff-services', views.ServiceChargeViewSet, basename='staff-service')
 router.register(r'staff-guest-info', views.GuestIdentityViewSet, basename='staff-guest-info')
-router.register(r'admin-payment-methods', views.PaymentMethodViewSet, basename='admin-payment-method')
-router.register(r'admin-invoices', views.InvoiceViewSet, basename='admin-invoice')
-router.register(r'admin-refunds', views.RefundViewSet, basename='admin-refund')
-router.register(r'admin-vouchers', views.VoucherViewSet, basename='admin-voucher')
-router.register(r'admin-promotions', views.PromotionViewSet, basename='admin-promotion')
-router.register(r'admin-cancellation-policies', views.CancellationPolicyViewSet, basename='admin-cancel-policy')
-router.register(r'admin-system-config', views.SystemConfigViewSet, basename='admin-system-config')
 router.register(r'admin-reports', views.AdminReportViewSet, basename='admin-report')
 router.register(r'admin-audit-logs', views.AuditLogViewSet, basename='admin-audit-log')
 

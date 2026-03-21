@@ -7,7 +7,7 @@ from decimal import Decimal
 from .models import (
     RoomType, RoomMeta, Room, Booking, Review, Amenity, UserProfile, CartItem,
     HotelProfile, RoomHousekeeping, StaffPayment, ServiceCharge, GuestIdentity,
-    PaymentMethod, Invoice, Refund, Voucher, Promotion, CancellationPolicy, SystemConfig, AuditLog,
+    AuditLog,
     Addon, BookingAddon, RoomTypeAddon, BookingSession, AddonHold, AddonEvent, AddonRecommendationCache,
     SeasonalPricing
 )
@@ -22,8 +22,17 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ['id']
     
     def _profile(self, obj):
-        # Prefer the related profile, fallback to lookup by user_id
-        return getattr(obj, 'profile', None) or UserProfile.objects.filter(user_id=obj.id).first()
+        cache_loaded = getattr(obj, '_serializer_profile_loaded', False)
+        if cache_loaded:
+            return getattr(obj, '_serializer_profile_cache', None)
+        profile = None
+        try:
+            profile = obj.profile
+        except UserProfile.DoesNotExist:
+            profile = None
+        obj._serializer_profile_cache = profile
+        obj._serializer_profile_loaded = True
+        return profile
     
     def get_full_name(self, obj):
         profile = self._profile(obj)
@@ -54,7 +63,17 @@ class AdminUserSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'username']
 
     def _profile(self, obj):
-        return getattr(obj, 'profile', None) or UserProfile.objects.filter(user_id=obj.id).first()
+        cache_loaded = getattr(obj, '_serializer_profile_loaded', False)
+        if cache_loaded:
+            return getattr(obj, '_serializer_profile_cache', None)
+        profile = None
+        try:
+            profile = obj.profile
+        except UserProfile.DoesNotExist:
+            profile = None
+        obj._serializer_profile_cache = profile
+        obj._serializer_profile_loaded = True
+        return profile
 
     def get_full_name(self, obj):
         profile = self._profile(obj)
@@ -215,7 +234,7 @@ class RoomTypeSerializer(serializers.ModelSerializer):
 
 class RoomSerializer(serializers.ModelSerializer):
     id = serializers.IntegerField(source='room_id', read_only=True)
-    room_type_id = serializers.IntegerField(write_only=True, required=True)
+    room_type_id = serializers.IntegerField(write_only=True, required=False)
     feature = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     location = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     view = serializers.CharField(required=False, allow_blank=True, allow_null=True)
@@ -236,6 +255,11 @@ class RoomSerializer(serializers.ModelSerializer):
             'feature', 'location', 'view', 'price_delta', 'price_with_delta', 'image',
         ]
         read_only_fields = ['room_id', 'id', 'room_type', 'price_with_delta']
+
+    def validate(self, attrs):
+        if self.instance is None and not attrs.get('room_type_id'):
+            raise serializers.ValidationError({'room_type_id': 'This field is required.'})
+        return attrs
 
     def _upsert_meta(self, room, validated_data):
         meta, _ = RoomMeta.objects.get_or_create(room=room)
@@ -353,6 +377,29 @@ class BookingSerializer(serializers.ModelSerializer):
 class CartItemSerializer(serializers.ModelSerializer):
     room_type = serializers.SerializerMethodField(read_only=True)
     room = serializers.SerializerMethodField(read_only=True)
+    booking_id = serializers.SerializerMethodField(read_only=True)
+    booking_status = serializers.SerializerMethodField(read_only=True)
+    booking_ref_id = serializers.PrimaryKeyRelatedField(
+        source='booking_ref',
+        queryset=Booking.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+    room_type_id = serializers.PrimaryKeyRelatedField(
+        source='room_type',
+        queryset=RoomType.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+    room_id = serializers.PrimaryKeyRelatedField(
+        source='room',
+        queryset=Room.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
     user_id = serializers.IntegerField(read_only=True)
 
     class Meta:
@@ -360,6 +407,8 @@ class CartItemSerializer(serializers.ModelSerializer):
         fields = [
             'cart_item_id', 'user_id',
             'room_type', 'room_type_id', 'room', 'room_id',
+            'booking_id', 'booking_status', 'booking_ref_id',
+            'guest_full_name', 'guest_email', 'guest_phone',
             'check_in_date', 'check_out_date',
             'num_adults', 'num_children',
             'special_request', 'price_snapshot', 'currency',
@@ -376,6 +425,71 @@ class CartItemSerializer(serializers.ModelSerializer):
         if obj.room:
             return RoomSerializer(obj.room).data
         return None
+
+    def _get_related_booking(self, obj):
+        cached = getattr(obj, '_related_booking_cache', None)
+        if cached is not None:
+            return cached
+
+        if getattr(obj, 'booking_ref_id', None):
+            booking = getattr(obj, 'booking_ref', None)
+            obj._related_booking_cache = booking
+            return booking
+
+        base_qs = Booking.objects.filter(
+            user_id=obj.user_id,
+            room_type_id=obj.room_type_id,
+            check_in_date=obj.check_in_date,
+            check_out_date=obj.check_out_date,
+        )
+        qs = base_qs
+        if obj.room_id:
+            qs = qs.filter(room_id=obj.room_id)
+        booking = qs.order_by('-created_at', '-booking_id').first()
+        if booking is None and obj.room_id:
+            booking = base_qs.order_by('-created_at', '-booking_id').first()
+        obj._related_booking_cache = booking
+        return booking
+
+    def get_booking_id(self, obj):
+        booking = self._get_related_booking(obj)
+        return booking.booking_id if booking else None
+
+    def get_booking_status(self, obj):
+        booking = self._get_related_booking(obj)
+        return booking.status if booking else 'pending'
+
+    def validate(self, attrs):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        profile = None
+        if user and user.is_authenticated:
+            try:
+                profile = user.profile
+            except UserProfile.DoesNotExist:
+                profile = None
+
+        if self.instance:
+            attrs.setdefault('guest_full_name', self.instance.guest_full_name)
+            attrs.setdefault('guest_email', self.instance.guest_email)
+            attrs.setdefault('guest_phone', self.instance.guest_phone)
+
+        booking_ref = attrs.get('booking_ref')
+        if booking_ref and user and user.is_authenticated and booking_ref.user_id != user.id:
+            raise serializers.ValidationError({'booking_ref_id': 'Booking does not belong to current user'})
+
+        if not attrs.get('guest_full_name'):
+            attrs['guest_full_name'] = (
+                (getattr(profile, 'full_name', None) if profile else None)
+                or (user.get_full_name() if user and user.is_authenticated else None)
+                or (user.username if user and user.is_authenticated else None)
+                or ""
+            )
+        if not attrs.get('guest_email'):
+            attrs['guest_email'] = (user.email if user and user.is_authenticated else "") or ""
+        if not attrs.get('guest_phone'):
+            attrs['guest_phone'] = (getattr(profile, 'phone', None) if profile else "") or ""
+        return attrs
 
 class ReviewSerializer(serializers.ModelSerializer):
     room_type = serializers.SerializerMethodField()
@@ -422,6 +536,7 @@ class RoomHousekeepingSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data['room_id'] = instance.room_id
+        data['room_type_id'] = getattr(instance.room, 'room_type_id', None)
         return data
 
 
@@ -497,76 +612,6 @@ class GuestIdentitySerializer(serializers.ModelSerializer):
         data = super().to_representation(instance)
         data['booking_id'] = instance.booking_id
         return data
-
-
-class PaymentMethodSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = PaymentMethod
-        fields = ['id', 'code', 'name', 'is_active']
-
-
-class InvoiceSerializer(serializers.ModelSerializer):
-    booking_id = serializers.IntegerField(write_only=True)
-    guest_name = serializers.SerializerMethodField(read_only=True)
-
-    class Meta:
-        model = Invoice
-        fields = ['id', 'booking_id', 'guest_name', 'invoice_number', 'amount', 'status', 'issued_at']
-        read_only_fields = ['id', 'guest_name', 'issued_at']
-
-    def get_guest_name(self, obj):
-        return getattr(obj.booking, 'guest_full_name', None)
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data['booking_id'] = instance.booking_id
-        return data
-
-
-class RefundSerializer(serializers.ModelSerializer):
-    booking_id = serializers.IntegerField(write_only=True)
-    guest_name = serializers.SerializerMethodField(read_only=True)
-
-    class Meta:
-        model = Refund
-        fields = ['id', 'booking_id', 'guest_name', 'amount', 'reason', 'status', 'created_at']
-        read_only_fields = ['id', 'guest_name', 'created_at']
-
-    def get_guest_name(self, obj):
-        return getattr(obj.booking, 'guest_full_name', None)
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data['booking_id'] = instance.booking_id
-        return data
-
-
-class VoucherSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Voucher
-        fields = [
-            'id', 'code', 'description', 'discount_type', 'value', 'max_discount',
-            'min_total', 'start_date', 'end_date', 'usage_limit', 'used_count', 'is_active'
-        ]
-
-
-class PromotionSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Promotion
-        fields = ['id', 'name', 'description', 'discount_type', 'value', 'start_date', 'end_date', 'is_active']
-
-
-class CancellationPolicySerializer(serializers.ModelSerializer):
-    class Meta:
-        model = CancellationPolicy
-        fields = ['id', 'name', 'description', 'hours_before_checkin', 'refund_percent', 'is_active']
-
-
-class SystemConfigSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = SystemConfig
-        fields = ['id', 'key', 'value', 'description', 'updated_at']
-        read_only_fields = ['id', 'updated_at']
 
 
 class AuditLogSerializer(serializers.ModelSerializer):

@@ -15,6 +15,7 @@ import {
 } from "../../../lib/api/rooms";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import { formatRoomPrice } from "../../../lib/utils/pricing";
+import { listAddons } from "../../../lib/api/addons";
 import {
   listHousekeeping,
   upsertHousekeeping,
@@ -23,6 +24,7 @@ import {
   listServiceCharges,
   createServiceCharge,
   listGuestInfo,
+  listGuestClusterInsights,
   upsertGuestInfo,
 } from "../../../lib/api/staff";
 
@@ -32,7 +34,6 @@ const TABS = [
   "Khách hàng",
   "Thanh toán",
   "Dịch vụ",
-  "Thông báo",
 ];
 
 const SERVICE_LABELS = {
@@ -218,6 +219,139 @@ const toDateKey = (value) => {
   ).padStart(2, "0")}`;
 };
 
+const buildFallbackClusterInsight = (booking) => {
+  return {
+    cluster_id: null,
+    cluster_key: "fallback_similar_guests",
+    cluster_label: "Khách có nhu cầu tương tự",
+    cluster_name: "Khách có nhu cầu tương tự",
+    cluster_description: "Nhóm khách được suy diễn từ ngữ cảnh hiện tại khi chưa đủ dữ liệu hành vi.",
+    cluster_source: "fallback",
+    recommendations: [],
+    reasons: [],
+    insights: [],
+    top_addons: [],
+  };
+};
+
+const extractLatestCustomerBookingIds = (bookings = []) => {
+  const latestMap = new Map();
+  bookings.forEach((booking) => {
+    const bookingId = Number(booking?.booking_id || booking?.id || 0);
+    if (!bookingId) return;
+    const customerKey =
+      String(booking?.user_id || "") ||
+      String(booking?.guest_email || "") ||
+      `booking_${bookingId}`;
+    const currentTime = new Date(
+      booking?.created_at || booking?.createdAt || booking?.check_in_date || 0
+    ).getTime();
+    const prev = latestMap.get(customerKey);
+    const prevTime = prev
+      ? new Date(prev.created_at || prev.createdAt || prev.check_in_date || 0).getTime()
+      : -Infinity;
+    if (!prev || currentTime >= prevTime) {
+      latestMap.set(customerKey, booking);
+    }
+  });
+  return Array.from(latestMap.values())
+    .map((booking) => Number(booking?.booking_id || booking?.id || 0))
+    .filter(Boolean);
+};
+
+const getCustomerIdentity = (booking = {}) => {
+  const bookingId = Number(booking?.booking_id || booking?.id || 0);
+  const userId = Number(booking?.user_id || 0);
+  const email = String(booking?.guest_email || "").trim().toLowerCase();
+  const phone = String(booking?.guest_phone || "").trim();
+
+  if (userId) {
+    return { customer_key: `user_${userId}`, customer_code: String(userId), user_id: userId };
+  }
+  if (email) {
+    return { customer_key: `email_${email}`, customer_code: email, user_id: null };
+  }
+  if (phone) {
+    return { customer_key: `phone_${phone}`, customer_code: phone, user_id: null };
+  }
+  return {
+    customer_key: `booking_${bookingId || "guest"}`,
+    customer_code: bookingId ? `BK-${bookingId}` : "Khach-le",
+    user_id: null,
+  };
+};
+
+const ROOM_VIEW_META = {
+  vacant_clean: { label: "Phòng trống - sạch", icon: "✅", color: "#22c55e", bg: "#f0fdf4", border: "#86efac" },
+  vacant_dirty: { label: "Phòng trống - bẩn", icon: "🧹", color: "#f97316", bg: "#fff7ed", border: "#fdba74" },
+  occupied: { label: "Đang có khách", icon: "🛏️", color: "#3b82f6", bg: "#eff6ff", border: "#93c5fd" },
+  cleaning: { label: "Đang dọn phòng", icon: "🔄", color: "#eab308", bg: "#fefce8", border: "#fde68a" },
+  maintenance: { label: "Bảo trì", icon: "⚠️", color: "#ef4444", bg: "#fef2f2", border: "#fca5a5" },
+};
+
+const ROOM_RAW_STATUS_LABELS = {
+  available: "Trống",
+  occupied: "Đang có khách",
+  maintenance: "Bảo trì",
+};
+
+const HOUSEKEEPING_STATUS_LABELS = {
+  clean: "Sạch",
+  dirty: "Bẩn",
+  cleaning: "Đang dọn",
+  repair: "Cần sửa chữa",
+};
+
+const BOOKING_STATUS_LABELS = {
+  pending: "Chờ xác nhận",
+  confirmed: "Đã xác nhận",
+  checked_in: "Đã nhận phòng",
+  completed: "Hoàn tất",
+  cancelled: "Đã hủy",
+};
+
+const NOTIFICATION_META = {
+  booking: { label: "Đặt phòng", icon: "📘", bg: "#eff6ff", border: "#93c5fd", color: "#1d4ed8" },
+  housekeeping: { label: "Buồng phòng", icon: "🧹", bg: "#fff7ed", border: "#fdba74", color: "#c2410c" },
+  payment: { label: "Thanh toán", icon: "💳", bg: "#fef2f2", border: "#fca5a5", color: "#b91c1c" },
+  service: { label: "Dịch vụ", icon: "🛎️", bg: "#f5f3ff", border: "#c4b5fd", color: "#6d28d9" },
+};
+
+const resolveRoomViewStatus = (roomStatus, housekeepingStatus) => {
+  const room = String(roomStatus || "").toLowerCase();
+  const hk = String(housekeepingStatus || "clean").toLowerCase();
+  if (room === "maintenance" || hk === "repair") return "maintenance";
+  if (room === "occupied") return "occupied";
+  if (hk === "cleaning") return "cleaning";
+  if (hk === "dirty") return "vacant_dirty";
+  return "vacant_clean";
+};
+
+const extractApiErrorMessage = (error, fallbackMessage) => {
+  if (!error) return fallbackMessage;
+  if (typeof error === "string") {
+    return error.includes("<!DOCTYPE html>")
+      ? `${fallbackMessage}. Máy chủ vừa trả về trang lỗi HTML, vui lòng thử lại.`
+      : error;
+  }
+  if (error.detail) return String(error.detail);
+  if (error.message) {
+    const message = String(error.message);
+    return message.includes("<!DOCTYPE html>")
+      ? `${fallbackMessage}. Máy chủ vừa trả về trang lỗi HTML, vui lòng thử lại.`
+      : message;
+  }
+  if (Array.isArray(error.status) && error.status.length > 0) return String(error.status[0]);
+  if (typeof error.status === "string") return error.status;
+  const firstKey = Object.keys(error)[0];
+  if (firstKey) {
+    const value = error[firstKey];
+    if (Array.isArray(value) && value.length > 0) return String(value[0]);
+    if (typeof value === "string") return value;
+  }
+  return fallbackMessage;
+};
+
 const StaffDashboard = () => {
   const { authenticated } = useAuth();
   const router = useRouter();
@@ -227,10 +361,13 @@ const StaffDashboard = () => {
   const [bookings, setBookings] = useState([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
   const [bookingError, setBookingError] = useState(null);
+  const [bookingActionLoading, setBookingActionLoading] = useState({});
   const [bookingStatusFilter, setBookingStatusFilter] = useState("");
   const [bookingQuery, setBookingQuery] = useState("");
   const [bookingDateFrom, setBookingDateFrom] = useState("");
   const [bookingDateTo, setBookingDateTo] = useState("");
+  const [showAllTodayCheckins, setShowAllTodayCheckins] = useState(false);
+  const [showAllTodayCheckouts, setShowAllTodayCheckouts] = useState(false);
 
   // Rooms (instances)
   const [roomItems, setRoomItems] = useState([]);
@@ -242,6 +379,7 @@ const StaffDashboard = () => {
   const [roomTypeFilter, setRoomTypeFilter] = useState("");
   const [roomFloorFilter, setRoomFloorFilter] = useState("");
   const [housekeepingFilter, setHousekeepingFilter] = useState("");
+  const [selectedRoomId, setSelectedRoomId] = useState(null);
   const [roomAvailabilityDate, setRoomAvailabilityDate] = useState(() => toDateKey(new Date()) || "");
   const [showOnlyAvailableOnDate, setShowOnlyAvailableOnDate] = useState(true);
 
@@ -261,11 +399,22 @@ const StaffDashboard = () => {
   const [serviceDraft, setServiceDraft] = useState({});
   const [serviceHistory, setServiceHistory] = useState({});
   const [guestInfo, setGuestInfo] = useState({});
+  const [guestClusters, setGuestClusters] = useState({});
   const [customerQuery, setCustomerQuery] = useState("");
+  const [customerClusterFilter, setCustomerClusterFilter] = useState("");
   const [paymentQuery, setPaymentQuery] = useState("");
   const [paymentFilter, setPaymentFilter] = useState("");
+  const [paymentDateFrom, setPaymentDateFrom] = useState("");
+  const [paymentDateTo, setPaymentDateTo] = useState("");
+  const [selectedPaymentRecordId, setSelectedPaymentRecordId] = useState(null);
   const [serviceQuery, setServiceQuery] = useState("");
   const [serviceTypeFilter, setServiceTypeFilter] = useState("");
+  const [serviceStatusFilter, setServiceStatusFilter] = useState("");
+  const [serviceCatalog, setServiceCatalog] = useState([]);
+  const [serviceCatalogError, setServiceCatalogError] = useState(null);
+  const [notificationTypeFilter, setNotificationTypeFilter] = useState("");
+  const [notificationReadFilter, setNotificationReadFilter] = useState("all");
+  const [notificationReadMap, setNotificationReadMap] = useState({});
 
   // Reports
   const totalRevenue = useMemo(() => {
@@ -292,6 +441,32 @@ const StaffDashboard = () => {
       (b) => toDateKey(b.check_out_date) === todayKey
     );
   }, [bookings, todayKey]);
+
+  const inHouseGuests = useMemo(() => {
+    const activeStatuses = new Set(["confirmed", "checked_in"]);
+    return bookings.filter((b) => {
+      const status = String(b.status || "").toLowerCase();
+      if (!activeStatuses.has(status)) return false;
+      const checkIn = toDateKey(b.check_in_date);
+      const checkOut = toDateKey(b.check_out_date);
+      if (!checkIn || !checkOut || !todayKey) return false;
+      return todayKey >= checkIn && todayKey < checkOut;
+    });
+  }, [bookings, todayKey]);
+
+  const todayBookingStats = useMemo(() => {
+    const todayBookings = bookings.filter(
+      (b) => toDateKey(b.check_in_date) === todayKey || toDateKey(b.check_out_date) === todayKey
+    );
+    const pendingCount = todayBookings.filter((b) => b.status === "pending").length;
+    return {
+      totalTodayBookings: todayBookings.length,
+      todayCheckins: todayCheckins.length,
+      todayCheckouts: todayCheckouts.length,
+      inHouse: inHouseGuests.length,
+      pending: pendingCount,
+    };
+  }, [bookings, todayKey, todayCheckins.length, todayCheckouts.length, inHouseGuests.length]);
 
   const bookingStatusData = useMemo(() => {
     const order = ["pending", "confirmed", "checked_in", "completed", "cancelled"];
@@ -393,41 +568,131 @@ const StaffDashboard = () => {
 
   const notifications = useMemo(() => {
     const items = [];
-    if (todayCheckins.length > 0) {
+    const roomMap = {};
+    roomItems.forEach((ri) => {
+      const key = String(ri.room_id || ri.id || "");
+      if (!key) return;
+      roomMap[key] = ri.room_number || key;
+    });
+
+    todayCheckins.forEach((b) => {
+      const bookingId = b.booking_id || b.id;
       items.push({
-        type: "checkin",
-        text: `Hôm nay có ${todayCheckins.length} khách check-in.`,
+        id: `booking-checkin-${bookingId}`,
+        type: "booking",
+        status: "unread",
+        text: `Khách ${b.guest_full_name || "không rõ"} đến nhận phòng hôm nay.`,
+        created_at: b.created_at || b.check_in_date || new Date().toISOString(),
+        action_label: "Nhận phòng",
+        action_type: "checkin",
+        booking_id: bookingId,
       });
-    }
-    if (todayCheckouts.length > 0) {
+    });
+
+    todayCheckouts.forEach((b) => {
+      const bookingId = b.booking_id || b.id;
       items.push({
-        type: "checkout",
-        text: `Hôm nay có ${todayCheckouts.length} khách check-out.`,
+        id: `booking-checkout-${bookingId}`,
+        type: "booking",
+        status: "unread",
+        text: `Khách ${b.guest_full_name || "không rõ"} trả phòng hôm nay.`,
+        created_at: b.created_at || b.check_out_date || new Date().toISOString(),
+        action_label: "Trả phòng",
+        action_type: "checkout",
+        booking_id: bookingId,
       });
-    }
-    const pendingBookings = bookings.filter((b) => b.status === "pending");
-    if (pendingBookings.length > 0) {
+    });
+
+    roomsNeedCleaning.forEach((ri) => {
+      const roomId = ri.room_id || ri.id;
       items.push({
-        type: "new",
-        text: `Có ${pendingBookings.length} đặt phòng mới (chờ xác nhận).`,
-      });
-    }
-    if (roomsNeedCleaning.length > 0) {
-      items.push({
+        id: `housekeeping-dirty-${roomId}`,
         type: "housekeeping",
-        text: `Có ${roomsNeedCleaning.length} phòng cần dọn gấp.`,
+        status: "unread",
+        text: `Phòng ${ri.room_number || roomId} cần dọn phòng.`,
+        created_at: ri.updated_at || new Date().toISOString(),
+        action_label: "Mở buồng phòng",
+        action_type: "go_housekeeping",
+        room_id: roomId,
       });
-    }
-    return items;
-  }, [bookings, roomsNeedCleaning, todayCheckins, todayCheckouts]);
+    });
+
+    const unpaidCandidates = bookings.filter((b) => {
+      const bookingId = b.booking_id || b.id;
+      return !paymentStatus[bookingId] && ["confirmed", "checked_in", "completed"].includes(String(b.status || "").toLowerCase());
+    });
+    unpaidCandidates.slice(0, 20).forEach((b) => {
+      const bookingId = b.booking_id || b.id;
+      const roomNumber = roomMap[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
+      items.push({
+        id: `payment-unpaid-${bookingId}`,
+        type: "payment",
+        status: "unread",
+        text: `Booking #${bookingId} (phòng ${roomNumber}) chưa thanh toán hóa đơn.`,
+        created_at: b.check_out_date || b.created_at || new Date().toISOString(),
+        action_label: "Mở thanh toán",
+        action_type: "go_payment",
+        booking_id: bookingId,
+      });
+    });
+
+    bookings
+      .filter((b) => String(b.special_request || "").trim().length > 0)
+      .slice(0, 20)
+      .forEach((b) => {
+        const bookingId = b.booking_id || b.id;
+        items.push({
+          id: `service-request-${bookingId}`,
+          type: "service",
+          status: "unread",
+          text: `Khách ${b.guest_full_name || bookingId} có yêu cầu dịch vụ: ${String(b.special_request).slice(0, 80)}.`,
+          created_at: b.created_at || new Date().toISOString(),
+          action_label: "Mở dịch vụ",
+          action_type: "go_service",
+          booking_id: bookingId,
+        });
+      });
+
+    return items.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+  }, [bookings, roomsNeedCleaning, todayCheckins, todayCheckouts, roomItems, paymentStatus]);
+
+  const filteredNotifications = useMemo(() => {
+    return notifications.filter((n) => {
+      const isRead = !!notificationReadMap[n.id];
+      if (notificationTypeFilter && n.type !== notificationTypeFilter) return false;
+      if (notificationReadFilter === "read" && !isRead) return false;
+      if (notificationReadFilter === "unread" && isRead) return false;
+      return true;
+    });
+  }, [notifications, notificationReadMap, notificationTypeFilter, notificationReadFilter]);
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !notificationReadMap[n.id]).length,
+    [notifications, notificationReadMap]
+  );
 
   // Fetchers
+  const fetchGuestClusters = async (bookingRows = []) => {
+    const latestBookingIds = extractLatestCustomerBookingIds(bookingRows);
+    if (!latestBookingIds.length) {
+      setGuestClusters({});
+      return;
+    }
+    const res = await listGuestClusterInsights(latestBookingIds);
+    if (res.success) {
+      setGuestClusters(res.data?.by_booking_id || {});
+    } else {
+      setGuestClusters({});
+    }
+  };
+
   const fetchBookings = async () => {
     setBookingsLoading(true);
     const res = await getBookings();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : res.data.results || [];
       setBookings(data);
+      await fetchGuestClusters(data);
       setBookingError(null);
     } else {
       setBookingError(res.error);
@@ -521,14 +786,39 @@ const StaffDashboard = () => {
         const bookingId = row.booking_id || row.booking || row.booking_id;
         if (!bookingId) return;
         if (!historyMap[bookingId]) historyMap[bookingId] = [];
+        const matchedCatalog = serviceCatalog.find((svc) => svc.service_type === row.service_type);
         historyMap[bookingId].push({
+          service_id: matchedCatalog?.service_id || `SVC-${String(row.service_type || "other").toUpperCase()}`,
+          service_name: matchedCatalog?.service_name || SERVICE_LABELS[row.service_type] || "Dịch vụ",
           type: row.service_type,
+          quantity: Number(row.qty || 1) || 1,
+          unit_price: Number(row.amount || 0),
           amount: row.amount,
           note: row.note,
+          status: "completed",
           createdAt: row.created_at,
         });
       });
       setServiceHistory(historyMap);
+    }
+  };
+
+  const fetchServiceCatalog = async () => {
+    const res = await listAddons();
+    if (res.success) {
+      const rows = Array.isArray(res.data) ? res.data : res.data.results || [];
+      const mapped = rows.map((item) => ({
+        service_id: String(item.id ?? item.service_id ?? ""),
+        service_type: String(item.type || "other").toLowerCase(),
+        service_name: item.name || `Dịch vụ #${item.id}`,
+        price: Number(item.price || 0),
+        currency: item.currency || "VND",
+      }));
+      setServiceCatalog(mapped);
+      setServiceCatalogError(null);
+    } else {
+      setServiceCatalog([]);
+      setServiceCatalogError(res.error);
     }
   };
 
@@ -558,6 +848,7 @@ const StaffDashboard = () => {
     fetchHousekeeping();
     fetchPayments();
     fetchServiceCharges();
+    fetchServiceCatalog();
     fetchGuestInfo();
   }, [authenticated]);
 
@@ -570,14 +861,88 @@ const StaffDashboard = () => {
 
   // Actions
   const setBookingStatus = async (bookingId, status) => {
+    const previousBooking = bookings.find((item) => String(item.booking_id || item.id) === String(bookingId));
+    if (!previousBooking) return;
+
+    const nextStatus = String(status || "").toLowerCase();
+    const patchLocalRoomStatus = (bookingRecord, targetStatus) => {
+      const roomId = bookingRecord?.room_id || bookingRecord?.room?.room_id || bookingRecord?.room?.id;
+      if (!roomId) return;
+
+      let nextRoomStatus = null;
+      if (targetStatus === "cancelled") nextRoomStatus = "available";
+      if (["pending", "confirmed", "checked_in"].includes(targetStatus)) nextRoomStatus = "occupied";
+      if (!nextRoomStatus) return;
+
+      setRoomItems((prev) =>
+        prev.map((room) =>
+          String(room.room_id || room.id) === String(roomId)
+            ? { ...room, status: nextRoomStatus }
+            : room
+        )
+      );
+    };
+
+    setBookingActionLoading((prev) => ({ ...prev, [bookingId]: true }));
+    setBookings((prev) =>
+      prev.map((item) =>
+        String(item.booking_id || item.id) === String(bookingId)
+          ? { ...item, status: nextStatus }
+          : item
+      )
+    );
+    patchLocalRoomStatus(previousBooking, nextStatus);
+
     const res = await updateBooking(bookingId, { status });
     if (res.success) {
-      await fetchBookings();
-      await fetchRoomItems();
-      await fetchRoomTypes();
+      const updatedBooking = res.data || { ...previousBooking, status: nextStatus };
+      setBookings((prev) =>
+        prev.map((item) =>
+          String(item.booking_id || item.id) === String(bookingId)
+            ? { ...item, ...updatedBooking }
+            : item
+        )
+      );
+      patchLocalRoomStatus(updatedBooking, String(updatedBooking.status || nextStatus).toLowerCase());
     } else {
-      alert(res.error?.message || "Cập nhật đặt phòng thất bại");
+      setBookings((prev) =>
+        prev.map((item) =>
+          String(item.booking_id || item.id) === String(bookingId)
+            ? previousBooking
+            : item
+        )
+      );
+      patchLocalRoomStatus(previousBooking, String(previousBooking.status || "").toLowerCase());
+      alert(extractApiErrorMessage(res.error, "Cập nhật đặt phòng thất bại"));
     }
+    setBookingActionLoading((prev) => ({ ...prev, [bookingId]: false }));
+  };
+
+  const handleTodayCheckInAction = async (booking) => {
+    const bookingId = booking?.booking_id || booking?.id;
+    if (!bookingId) return;
+    const current = String(booking?.status || "").toLowerCase();
+    if (current === "pending") {
+      await setBookingStatus(bookingId, "confirmed");
+      return;
+    }
+    if (current === "confirmed") {
+      await setBookingStatus(bookingId, "checked_in");
+      return;
+    }
+    if (current === "checked_in") return;
+    await setBookingStatus(bookingId, "confirmed");
+  };
+
+  const handleTodayCheckoutAction = async (booking) => {
+    const bookingId = booking?.booking_id || booking?.id;
+    if (!bookingId) return;
+    const current = String(booking?.status || "").toLowerCase();
+    if (current === "pending") {
+      await setBookingStatus(bookingId, "confirmed");
+      return;
+    }
+    await setBookingStatus(bookingId, "completed");
   };
 
   const updateRoomStatus = async (roomId, status) => {
@@ -585,7 +950,7 @@ const StaffDashboard = () => {
     if (res.success) {
       await fetchRoomItems();
     } else {
-      alert(res.error?.message || "Cập nhật trạng thái phòng thất bại");
+      alert(extractApiErrorMessage(res.error, "Cập nhật trạng thái phòng thất bại"));
     }
   };
 
@@ -605,24 +970,48 @@ const StaffDashboard = () => {
       note: nextNote,
     });
     if (!res.success) {
-      alert(res.error?.detail || res.error?.message || "Cập nhật buồng phòng thất bại");
+      alert(extractApiErrorMessage(res.error, "Cập nhật buồng phòng thất bại"));
+      return false;
     }
+    alert(
+      `Đã cập nhật buồng phòng thành công.\nPhòng: ${roomId}\nTrạng thái: ${
+        HOUSEKEEPING_STATUS_LABELS[nextStatus] || nextStatus
+      }`
+    );
+    return true;
   };
 
-  const saveGuestInfo = async (bookingId, info) => {
-    const res = await upsertGuestInfo({
-      booking_id: bookingId,
-      id_type: info.id_type || "cccd",
-      id_number: info.id_number || "",
-    });
-    if (!res.success) {
-      alert(res.error?.detail || res.error?.message || "Cập nhật thông tin khách thất bại");
+  const applyHousekeepingStatus = async (roomId, nextStatus, nextNote) => {
+    setHousekeepingStatus((prev) => ({ ...prev, [roomId]: nextStatus }));
+    await saveHousekeeping(roomId, nextStatus, nextNote || housekeepingNotes[roomId] || "");
+  };
+
+  const handleRoomQuickAction = async (roomItem, action) => {
+    if (!roomItem) return;
+    const roomId = roomItem.roomId || roomItem.room_id || roomItem.id;
+    if (!roomId) return;
+    if (action === "start_cleaning") {
+      await applyHousekeepingStatus(roomId, "cleaning");
+      return;
+    }
+    if (action === "mark_clean") {
+      await applyHousekeepingStatus(roomId, "clean");
+      if (String(roomItem.status || "").toLowerCase() !== "occupied") {
+        await updateRoomStatus(roomId, "available");
+      }
+      return;
+    }
+    if (action === "report_issue") {
+      await applyHousekeepingStatus(roomId, "repair");
+      await updateRoomStatus(roomId, "maintenance");
     }
   };
 
   const markPaid = async (bookingId) => {
     const draft = paymentDraft[bookingId] || {};
-    const amount = Number(draft.amount || 0) || 0;
+    const booking = bookings.find((b) => String(b.booking_id || b.id) === String(bookingId));
+    const fallbackAmount = Number(booking?.total_price || 0) || 0;
+    const amount = Number(draft.amount || fallbackAmount) || 0;
     const payload = {
       booking_id: bookingId,
       method: draft.method || "cash",
@@ -648,169 +1037,465 @@ const StaffDashboard = () => {
 
   const addServiceCharge = async (bookingId) => {
     const draft = serviceDraft[bookingId] || {};
-    const type = draft.type || "";
-    const amount = Number(draft.amount) || 0;
+    const selectedServiceId = draft.service_id || "";
+    const serviceDef = serviceCatalog.find((svc) => svc.service_id === selectedServiceId);
+    const type = serviceDef?.service_type || draft.type || "";
+    const qty = Math.max(1, Number(draft.quantity || 1) || 1);
+    const unitPrice = Number(draft.unit_price ?? serviceDef?.price ?? draft.amount ?? 0) || 0;
+    const amount = unitPrice * qty;
     if (!type || amount <= 0) {
-      alert("Vui lòng chọn dịch vụ và nhập chi phí hợp lệ.");
+      alert("Vui lòng chọn dịch vụ, số lượng và chi phí hợp lệ.");
       return;
     }
     const res = await createServiceCharge({
       booking_id: bookingId,
       service_type: type,
       amount,
-      note: draft.note || "",
+      note: draft.note || `SL:${qty}`,
     });
     if (res.success) {
       const nextItem = {
+        service_id: serviceDef?.service_id || `SVC-${String(type || "other").toUpperCase()}`,
+        service_name: serviceDef?.service_name || SERVICE_LABELS[type] || "Dịch vụ",
         type,
+        quantity: qty,
+        unit_price: unitPrice,
         amount,
         note: draft.note || "",
+        status: "completed",
         createdAt: res.data?.created_at || new Date().toISOString(),
       };
       setServiceHistory((prev) => {
         const list = prev[bookingId] || [];
         return { ...prev, [bookingId]: [...list, nextItem] };
       });
-      setServiceDraft((prev) => ({ ...prev, [bookingId]: { type: "", amount: "", note: "" } }));
+      setServiceDraft((prev) => ({ ...prev, [bookingId]: { service_id: "", type: "", quantity: 1, unit_price: "", amount: "", note: "" } }));
       fetchBookings();
     } else {
-      alert(res.error?.detail || res.error?.message || "Thêm dịch vụ thất bại");
+      alert(extractApiErrorMessage(res.error, "Thêm dịch vụ thất bại"));
+    }
+  };
+
+  const openAddServiceForBooking = (booking) => {
+    const bookingId = booking?.booking_id || booking?.id;
+    if (!bookingId) return;
+    setServiceQuery(String(bookingId));
+    setTab("Dịch vụ");
+  };
+
+  const extendStay = async (booking) => {
+    const bookingId = booking?.booking_id || booking?.id;
+    if (!bookingId) return;
+    const currentCheckout = booking?.check_out_date || "";
+    const nextCheckout = window.prompt("Nhập ngày trả phòng mới (YYYY-MM-DD)", currentCheckout);
+    if (!nextCheckout || nextCheckout === currentCheckout) return;
+    const res = await updateBooking(bookingId, { check_out_date: nextCheckout });
+    if (res.success) {
+      await fetchBookings();
+    } else {
+      alert(extractApiErrorMessage(res.error, "Gia hạn lưu trú thất bại"));
+    }
+  };
+
+  const markNotificationRead = (notificationId, read = true) => {
+    setNotificationReadMap((prev) => ({ ...prev, [notificationId]: read }));
+  };
+
+  const handleNotificationAction = async (notification) => {
+    if (!notification) return;
+    const bookingId = notification.booking_id;
+    if (notification.action_type === "checkin" && bookingId) {
+      const booking = bookings.find((b) => String(b.booking_id || b.id) === String(bookingId));
+      await handleTodayCheckInAction(booking);
+      markNotificationRead(notification.id, true);
+      return;
+    }
+    if (notification.action_type === "checkout" && bookingId) {
+      const booking = bookings.find((b) => String(b.booking_id || b.id) === String(bookingId));
+      await handleTodayCheckoutAction(booking);
+      markNotificationRead(notification.id, true);
+      return;
+    }
+    if (notification.action_type === "go_housekeeping") {
+      setTab("Buồng phòng");
+      if (notification.room_id) setSelectedRoomId(notification.room_id);
+      markNotificationRead(notification.id, true);
+      return;
+    }
+    if (notification.action_type === "go_payment") {
+      setTab("Thanh toán");
+      setPaymentFilter("unpaid");
+      if (bookingId) setPaymentQuery(String(bookingId));
+      markNotificationRead(notification.id, true);
+      return;
+    }
+    if (notification.action_type === "go_service") {
+      setTab("Dịch vụ");
+      if (bookingId) setServiceQuery(String(bookingId));
+      markNotificationRead(notification.id, true);
     }
   };
 
   const filteredBookings = useMemo(() => {
     const query = bookingQuery.trim().toLowerCase();
-    return bookings.filter((b) => {
-      if (bookingStatusFilter && b.status !== bookingStatusFilter) return false;
-      const dateKey = toDateKey(b.check_in_date);
-      if (bookingDateFrom && dateKey && dateKey < bookingDateFrom) return false;
-      if (bookingDateTo && dateKey && dateKey > bookingDateTo) return false;
-      if (!query) return true;
-      const haystack = [
-        b.guest_full_name,
-        b.guest_email,
-        b.guest_phone,
-        b.room_type?.name,
-        b.room_type?.slug,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(query);
-    });
-  }, [bookings, bookingStatusFilter, bookingQuery, bookingDateFrom, bookingDateTo]);
-
-  const filteredRoomItems = useMemo(() => {
-    const occupiedStatuses = new Set(["pending", "confirmed", "checked_in", "completed"]);
-    const occupiedRoomIds = new Set(
-      bookings
-        .filter((b) => occupiedStatuses.has(String(b.status || "").toLowerCase()))
-        .filter((b) => {
-          const checkIn = toDateKey(b.check_in_date);
-          const checkOut = toDateKey(b.check_out_date);
-          if (!checkIn || !checkOut || !roomAvailabilityDate) return false;
-          // Stay covers [check_in_date, check_out_date)
-          return roomAvailabilityDate >= checkIn && roomAvailabilityDate < checkOut;
-        })
-        .map((b) => String(b.room_id || b.room?.room_id || b.room?.id || ""))
-        .filter(Boolean)
-    );
-
-    return roomItems.filter((ri) => {
-      if (roomStatusFilter && ri.status !== roomStatusFilter) return false;
-      const typeId = ri.room_type_id || ri.room_type?.room_type_id || ri.room_type?.id;
-      if (roomTypeFilter && String(typeId) !== String(roomTypeFilter)) return false;
-      if (roomFloorFilter && String(ri.floor || "") !== String(roomFloorFilter)) return false;
-      if (housekeepingFilter) {
-        const hk = housekeepingStatus[ri.room_id || ri.id] || "clean";
-        if (hk !== housekeepingFilter) return false;
-      }
-      const roomId = String(ri.room_id || ri.id || "");
-      const isAvailableOnDate = !occupiedRoomIds.has(roomId);
-      if (showOnlyAvailableOnDate && roomAvailabilityDate && !isAvailableOnDate) return false;
-      return true;
-    });
-  }, [
-    roomItems,
-    bookings,
-    roomStatusFilter,
-    roomTypeFilter,
-    roomFloorFilter,
-    housekeepingFilter,
-    housekeepingStatus,
-    roomAvailabilityDate,
-    showOnlyAvailableOnDate,
-  ]);
-
-  const filteredCustomerBookings = useMemo(() => {
-    const query = customerQuery.trim().toLowerCase();
-    if (!query) return bookings;
-    return bookings.filter((b) => {
-      const info = guestInfo[b.booking_id || b.id] || {};
-      const haystack = [
-        b.guest_full_name,
-        b.guest_email,
-        b.guest_phone,
-        info.id_number,
-        b.room_type?.name,
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(query);
-    });
-  }, [bookings, customerQuery, guestInfo]);
-
-  const filteredPaymentBookings = useMemo(() => {
-    const query = paymentQuery.trim().toLowerCase();
     const filtered = bookings.filter((b) => {
-      const id = b.booking_id || b.id;
-      const paid = !!paymentStatus[id];
-      if (paymentFilter === "paid" && !paid) return false;
-      if (paymentFilter === "unpaid" && paid) return false;
-      if (!query) return true;
-      const haystack = [
-        b.guest_full_name,
-        b.guest_email,
-        b.guest_phone,
-        b.room_type?.name,
-        String(id),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(query);
-    });
+        if (bookingStatusFilter && b.status !== bookingStatusFilter) return false;
+        const dateKey = toDateKey(b.check_in_date);
+        if (bookingDateFrom && dateKey && dateKey < bookingDateFrom) return false;
+        if (bookingDateTo && dateKey && dateKey > bookingDateTo) return false;
+        if (!query) return true;
+        const haystack = [
+          b.guest_full_name,
+          b.guest_email,
+          b.guest_phone,
+          b.room_type?.name,
+          b.room_type?.slug,
+          String(b.booking_id || b.id || ""),
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(query);
+      });
     return [...filtered].sort((a, b) => {
       const ta = new Date(a.created_at || a.createdAt || 0).getTime();
       const tb = new Date(b.created_at || b.createdAt || 0).getTime();
       if (tb !== ta) return tb - ta;
       return Number(b.booking_id || b.id || 0) - Number(a.booking_id || a.id || 0);
     });
-  }, [bookings, paymentQuery, paymentFilter, paymentStatus]);
+  }, [bookings, bookingStatusFilter, bookingQuery, bookingDateFrom, bookingDateTo]);
 
-  const filteredServiceBookings = useMemo(() => {
-    const query = serviceQuery.trim().toLowerCase();
-    return bookings.filter((b) => {
-      const id = b.booking_id || b.id;
-      if (serviceTypeFilter) {
-        const history = serviceHistory[id] || [];
-        if (!history.some((h) => h.type === serviceTypeFilter)) return false;
-      }
+  const roomViewItems = useMemo(() => {
+    const occupiedStatuses = new Set(["confirmed", "checked_in"]);
+    const occupiedRoomIdsOnSelectedDate = new Set(
+      bookings
+        .filter((b) => occupiedStatuses.has(String(b.status || "").toLowerCase()))
+        .filter((b) => {
+          const checkIn = toDateKey(b.check_in_date);
+          const checkOut = toDateKey(b.check_out_date);
+          if (!checkIn || !checkOut || !roomAvailabilityDate) return false;
+          return roomAvailabilityDate >= checkIn && roomAvailabilityDate < checkOut;
+        })
+        .map((b) => String(b.room_id || b.room?.room_id || b.room?.id || ""))
+        .filter(Boolean)
+    );
+    const occupiedRoomIdsToday = new Set(
+      inHouseGuests
+        .map((b) => String(b.room_id || b.room?.room_id || b.room?.id || ""))
+        .filter(Boolean)
+    );
+
+    return roomItems.map((ri) => {
+      const roomId = ri.room_id || ri.id;
+      const hkStatus = housekeepingStatus[roomId] || "clean";
+      const isOccupiedToday = occupiedRoomIdsToday.has(String(roomId));
+      const isOccupiedOnDate = occupiedRoomIdsOnSelectedDate.has(String(roomId));
+      const effectiveRoomStatus =
+        String(ri.status || "").toLowerCase() === "maintenance"
+          ? "maintenance"
+          : isOccupiedToday
+          ? "occupied"
+          : "available";
+      const viewStatus = resolveRoomViewStatus(effectiveRoomStatus, hkStatus);
+      return {
+        ...ri,
+        roomId,
+        hkStatus,
+        viewStatus,
+        isOccupiedToday,
+        isOccupiedOnDate,
+      };
+    });
+  }, [roomItems, bookings, housekeepingStatus, roomAvailabilityDate, inHouseGuests]);
+
+  const filteredRoomItems = useMemo(() => {
+    const applyAvailabilityOnlyFilter =
+      showOnlyAvailableOnDate &&
+      roomAvailabilityDate &&
+      roomStatusFilter !== "occupied";
+
+    return roomViewItems
+      .filter((ri) => {
+        if (roomStatusFilter && ri.viewStatus !== roomStatusFilter) return false;
+        const typeId = ri.room_type_id || ri.room_type?.room_type_id || ri.room_type?.id;
+        if (roomTypeFilter && String(typeId) !== String(roomTypeFilter)) return false;
+        if (roomFloorFilter && String(ri.floor || "") !== String(roomFloorFilter)) return false;
+        if (housekeepingFilter && ri.hkStatus !== housekeepingFilter) return false;
+        if (applyAvailabilityOnlyFilter && ri.isOccupiedOnDate) return false;
+        return true;
+      })
+      .sort((a, b) => String(a.room_number || "").localeCompare(String(b.room_number || "")));
+  }, [
+    roomViewItems,
+    roomStatusFilter,
+    roomTypeFilter,
+    roomFloorFilter,
+    housekeepingFilter,
+    showOnlyAvailableOnDate,
+    roomAvailabilityDate,
+    roomStatusFilter,
+  ]);
+
+  const roomStatusKpis = useMemo(() => {
+    const keys = ["vacant_clean", "vacant_dirty", "occupied", "cleaning", "maintenance"];
+    const base = Object.fromEntries(keys.map((k) => [k, 0]));
+    roomViewItems.forEach((ri) => {
+      base[ri.viewStatus] = (base[ri.viewStatus] || 0) + 1;
+    });
+    return keys.map((key) => ({ key, value: base[key] || 0, ...ROOM_VIEW_META[key] }));
+  }, [roomViewItems]);
+
+  const roomCleaningQueue = useMemo(() => {
+    const rank = { vacant_dirty: 1, cleaning: 2, maintenance: 3 };
+    return roomViewItems
+      .filter((ri) => ["vacant_dirty", "cleaning", "maintenance"].includes(ri.viewStatus))
+      .sort((a, b) => {
+        const pa = rank[a.viewStatus] || 99;
+        const pb = rank[b.viewStatus] || 99;
+        if (pa !== pb) return pa - pb;
+        return String(a.room_number || "").localeCompare(String(b.room_number || ""));
+      });
+  }, [roomViewItems]);
+
+  const selectedRoomDetail = useMemo(() => {
+    if (!selectedRoomId) return null;
+    return roomViewItems.find((ri) => String(ri.roomId) === String(selectedRoomId)) || null;
+  }, [roomViewItems, selectedRoomId]);
+
+  const customerUsers = useMemo(() => {
+    const revenueStatuses = new Set(["confirmed", "checked_in", "completed"]);
+    const map = new Map();
+    bookings
+      .forEach((b) => {
+        const identity = getCustomerIdentity(b);
+        const key = String(identity.customer_key);
+        if (!map.has(key)) {
+          map.set(key, {
+            customer_key: identity.customer_key,
+            customer_code: identity.customer_code,
+            user_id: identity.user_id,
+            guest_full_name: b.guest_full_name || "",
+            guest_email: b.guest_email || "",
+            guest_phone: b.guest_phone || "",
+            booking_count: 0,
+            total_revenue: 0,
+            last_booking: b,
+          });
+        }
+        const entry = map.get(key);
+        entry.booking_count += 1;
+        if (revenueStatuses.has(String(b.status || "").toLowerCase())) {
+          entry.total_revenue += Number(b.total_price || 0);
+        }
+        const currentTime = new Date(
+          b.created_at || b.createdAt || b.check_in_date || 0
+        ).getTime();
+        const lastTime = new Date(
+          entry.last_booking?.created_at ||
+            entry.last_booking?.createdAt ||
+            entry.last_booking?.check_in_date ||
+            0
+        ).getTime();
+        if (currentTime >= lastTime) {
+          entry.last_booking = b;
+          entry.customer_code = identity.customer_code || entry.customer_code;
+          entry.user_id = identity.user_id || entry.user_id;
+          entry.guest_full_name = b.guest_full_name || entry.guest_full_name;
+          entry.guest_email = b.guest_email || entry.guest_email;
+          entry.guest_phone = b.guest_phone || entry.guest_phone;
+        }
+      });
+    return Array.from(map.values())
+      .map((entry) => {
+        const lastBookingId = entry.last_booking?.booking_id || entry.last_booking?.id;
+        const idInfo = guestInfo[lastBookingId] || {};
+        const clusterInfo =
+          guestClusters[String(lastBookingId)] ||
+          guestClusters[lastBookingId] ||
+          buildFallbackClusterInsight(entry.last_booking);
+        return {
+          ...entry,
+          cluster_id: clusterInfo.cluster_id,
+          cluster_key: clusterInfo.cluster_key,
+          cluster_name: clusterInfo.cluster_name || clusterInfo.cluster_label,
+          cluster_label: clusterInfo.cluster_label,
+          cluster_description: clusterInfo.cluster_description,
+          cluster_source: clusterInfo.cluster_source,
+          recommendations: clusterInfo.recommendations || [],
+          reasons: clusterInfo.reasons || [],
+          insights: clusterInfo.insights || [],
+          top_addons: clusterInfo.top_addons || [],
+          id_number: idInfo.id_number || "",
+        };
+      })
+      .sort((a, b) => {
+        const ta = new Date(
+          a.last_booking?.created_at || a.last_booking?.createdAt || a.last_booking?.check_in_date || 0
+        ).getTime();
+        const tb = new Date(
+          b.last_booking?.created_at || b.last_booking?.createdAt || b.last_booking?.check_in_date || 0
+        ).getTime();
+        if (tb !== ta) return tb - ta;
+        return String(b.customer_key || "").localeCompare(String(a.customer_key || ""));
+      });
+  }, [bookings, guestInfo, guestClusters]);
+
+  const filteredCustomerUsers = useMemo(() => {
+    const query = customerQuery.trim().toLowerCase();
+    return customerUsers.filter((u) => {
+      if (customerClusterFilter && u.cluster_key !== customerClusterFilter) return false;
       if (!query) return true;
       const haystack = [
-        b.guest_full_name,
-        b.guest_email,
-        b.guest_phone,
-        b.room_type?.name,
-        String(id),
+        u.guest_full_name,
+        u.guest_email,
+        u.guest_phone,
+        u.id_number,
+        String(u.user_id),
+        String(u.customer_code || ""),
+        u.last_booking?.room_type?.name,
       ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
       return haystack.includes(query);
     });
-  }, [bookings, serviceQuery, serviceTypeFilter, serviceHistory]);
+  }, [customerUsers, customerQuery, customerClusterFilter]);
+
+  const customerClusterOptions = useMemo(() => {
+    const optionMap = new Map();
+    customerUsers.forEach((user) => {
+      if (!user.cluster_key) return;
+      optionMap.set(user.cluster_key, user.cluster_name || user.cluster_label || user.cluster_key);
+    });
+    return Array.from(optionMap.entries());
+  }, [customerUsers]);
+
+  const roomNumberById = useMemo(() => {
+    const map = {};
+    roomItems.forEach((ri) => {
+      const key = String(ri.room_id || ri.id || "");
+      if (!key) return;
+      map[key] = ri.room_number || key;
+    });
+    return map;
+  }, [roomItems]);
+
+  const paymentRecords = useMemo(() => {
+    return bookings.map((b) => {
+      const id = b.booking_id || b.id;
+      const serviceCharge = (serviceHistory[id] || []).reduce(
+        (sum, item) => sum + (Number(item.amount) || 0),
+        0
+      );
+      const totalAmount = Number(b.total_price || 0);
+      const roomCharge = Math.max(totalAmount - serviceCharge, 0);
+      const draft = paymentDraft[id] || {};
+      const paymentMethod = draft.method || "cash";
+      const paid = !!paymentStatus[id];
+      const roomNumber =
+        roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
+      return {
+        booking: b,
+        payment_reference: `PAY-${id}`,
+        booking_id: id,
+        customer_name: b.guest_full_name || b.guest_email || "Khách",
+        room_number: roomNumber,
+        room_charge: roomCharge,
+        service_charge: serviceCharge,
+        total_amount: totalAmount,
+        payment_status: paid ? "paid" : "unpaid",
+        payment_method: paymentMethod,
+        payment_date: b.check_out_date || b.created_at || b.createdAt || "",
+      };
+    });
+  }, [bookings, paymentStatus, paymentDraft, serviceHistory, roomNumberById]);
+
+  const filteredPaymentRecords = useMemo(() => {
+    const query = paymentQuery.trim().toLowerCase();
+    const filtered = paymentRecords.filter((record) => {
+      if (paymentFilter === "paid" && record.payment_status !== "paid") return false;
+      if (paymentFilter === "unpaid" && record.payment_status !== "unpaid") return false;
+      const dateKey = toDateKey(record.payment_date);
+      if (paymentDateFrom && dateKey && dateKey < paymentDateFrom) return false;
+      if (paymentDateTo && dateKey && dateKey > paymentDateTo) return false;
+      if (!query) return true;
+      const haystack = [
+        record.payment_reference,
+        record.customer_name,
+        record.room_number,
+        record.booking?.guest_email,
+        String(record.booking_id),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+    return [...filtered].sort((a, b) => Number(b.booking_id || 0) - Number(a.booking_id || 0));
+  }, [paymentRecords, paymentQuery, paymentFilter, paymentDateFrom, paymentDateTo]);
+
+  const inHouseServiceBookings = useMemo(() => {
+    const activeStatuses = new Set(["confirmed", "checked_in"]);
+    return bookings.filter((b) => {
+      const status = String(b.status || "").toLowerCase();
+      if (!activeStatuses.has(status)) return false;
+      const checkIn = toDateKey(b.check_in_date);
+      const checkOut = toDateKey(b.check_out_date);
+      if (!checkIn || !checkOut || !todayKey) return false;
+      return todayKey >= checkIn && todayKey < checkOut;
+    });
+  }, [bookings, todayKey]);
+
+  const serviceUsageRows = useMemo(() => {
+    const rows = [];
+    bookings.forEach((b) => {
+      const bookingId = b.booking_id || b.id;
+      const roomNumber = roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
+      const history = serviceHistory[bookingId] || [];
+      history.forEach((item, idx) => {
+        const catalogByType = serviceCatalog.find((svc) => svc.service_type === item.type);
+        rows.push({
+          booking_id: bookingId,
+          service_id: item.service_id || `${item.type || "other"}-${bookingId}-${idx + 1}`,
+          service_name: item.service_name || catalogByType?.service_name || SERVICE_LABELS[item.type] || "Dịch vụ",
+          price: Number(item.unit_price || item.amount || 0),
+          quantity: Number(item.quantity || 1) || 1,
+          total_amount: Number(item.amount || 0),
+          customer_name: b.guest_full_name || b.guest_email || "Khách",
+          room_number: roomNumber,
+          status: item.status || "completed",
+          created_at: item.createdAt || "",
+        });
+      });
+    });
+    return rows.sort((a, b) => {
+      const ta = new Date(a.created_at || 0).getTime();
+      const tb = new Date(b.created_at || 0).getTime();
+      return tb - ta;
+    });
+  }, [bookings, serviceHistory, roomNumberById, serviceCatalog]);
+
+  const filteredServiceUsageRows = useMemo(() => {
+    const query = serviceQuery.trim().toLowerCase();
+    return serviceUsageRows.filter((row) => {
+      if (serviceTypeFilter && String(row.service_id || "").toLowerCase() !== String(serviceTypeFilter).toLowerCase()) {
+        return false;
+      }
+      if (serviceStatusFilter && row.status !== serviceStatusFilter) return false;
+      if (!query) return true;
+      const haystack = [
+        row.customer_name,
+        row.room_number,
+        row.service_name,
+        row.service_id,
+        String(row.booking_id),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }, [serviceUsageRows, serviceQuery, serviceTypeFilter, serviceStatusFilter]);
 
   const availableCountByType = useMemo(() => {
     const map = {};
@@ -851,7 +1536,7 @@ const StaffDashboard = () => {
       <Navbar />
       <main style={{ maxWidth: 1200, margin: "0 auto", padding: 16 }}>
         <h1 style={{ fontSize: 24, fontWeight: 700, marginBottom: 12 }}>
-          Staff Dashboard
+          Bảng điều khiển nhân viên
         </h1>
 
         {!authenticated && (
@@ -865,7 +1550,7 @@ const StaffDashboard = () => {
             }}
           >
             <p style={{ margin: 0, marginBottom: 8, fontWeight: 600 }}>
-              Vui lòng đăng nhập để sử dụng Staff Dashboard.
+              Vui lòng đăng nhập để sử dụng bảng điều khiển nhân viên.
             </p>
             <button
               onClick={() => router.push("/login")}
@@ -916,116 +1601,135 @@ const StaffDashboard = () => {
               boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
             }}
           >
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: 12,
-                marginBottom: 12,
-              }}
-            >
-              <div
-                style={{
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 10,
-                  padding: 12,
-                  background: "#f8fafc",
-                }}
-              >
-                <h3 style={{ marginTop: 0 }}>Khách check-in hôm nay</h3>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
+              {[
+                { label: "Đặt phòng trong ngày", value: todayBookingStats.totalTodayBookings, color: "#111827", bg: "#f8fafc" },
+                { label: "Nhận phòng hôm nay", value: todayBookingStats.todayCheckins, color: "#1d4ed8", bg: "#eff6ff" },
+                { label: "Trả phòng hôm nay", value: todayBookingStats.todayCheckouts, color: "#047857", bg: "#ecfdf5" },
+                { label: "Khách đang ở", value: todayBookingStats.inHouse, color: "#7c3aed", bg: "#f5f3ff" },
+                { label: "Chờ xác nhận", value: todayBookingStats.pending, color: "#b45309", bg: "#fff7ed" },
+              ].map((card) => (
+                <div key={card.label} style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: card.bg }}>
+                  <div style={{ fontSize: 12, color: "#6b7280" }}>{card.label}</div>
+                  <div style={{ fontSize: 22, fontWeight: 700, color: card.color }}>{card.value}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 12, marginBottom: 12 }}>
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 12, background: "#f8fafc" }}>
+                <h3 style={{ marginTop: 0 }}>Danh sách nhận phòng hôm nay</h3>
                 {todayCheckins.length === 0 ? (
-                  <p>Không có check-in hôm nay.</p>
+                  <p>Không có khách nhận phòng hôm nay.</p>
                 ) : (
                   <div style={{ display: "grid", gap: 8 }}>
-                    {todayCheckins.map((b) => {
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: 8,
+                        maxHeight: showAllTodayCheckins ? 320 : "none",
+                        overflowY: showAllTodayCheckins ? "auto" : "visible",
+                        paddingRight: showAllTodayCheckins ? 4 : 0,
+                      }}
+                    >
+                    {(showAllTodayCheckins ? todayCheckins : todayCheckins.slice(0, 5)).map((b, idx) => {
                       const id = b.booking_id || b.id;
+                      const roomNumber = roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
                       return (
-                        <div
-                          key={id}
-                          style={{
-                            border: "1px solid #e5e7eb",
-                            borderRadius: 8,
-                            padding: 10,
-                            background: "#fff",
-                          }}
-                        >
-                          <div style={{ fontWeight: 700 }}>
-                            {b.guest_full_name || "Khách"} · {b.room_type?.name || "Phòng"}
+                        <div key={`today-checkin-${id}-${idx}`} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 10, background: "#fff" }}>
+                          <div style={{ fontWeight: 700 }}>{b.guest_full_name || "Khách"} · P.{roomNumber}</div>
+                          <div style={{ fontSize: 13, color: "#4b5563" }}>{b.room_type?.name || "Phòng"} · {b.num_adults || 1} khách</div>
+                          <div style={{ marginTop: 6, fontSize: 12, color: "#6b7280" }}>
+                            Thông báo nhận phòng trong ngày
                           </div>
-                          <div style={{ fontSize: 13, color: "#4b5563" }}>
-                            {b.check_in_date} → {b.check_out_date}
-                          </div>
-                          <div style={{ fontSize: 13, color: "#4b5563" }}>
-                            SĐT: {b.guest_phone || "--"}
-                          </div>
-                          <button
-                            onClick={() => setBookingStatus(id, "checked_in")}
-                            style={{
-                              marginTop: 8,
-                              padding: "6px 10px",
-                              borderRadius: 8,
-                              border: "1px solid #2563eb",
-                              background: "#2563eb",
-                              color: "#fff",
-                              cursor: "pointer",
-                            }}
-                          >
-                            Xác nhận check-in
-                          </button>
                         </div>
                       );
                     })}
+                    </div>
+                    {todayCheckins.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTodayCheckins((v) => !v)}
+                        style={{
+                          justifySelf: "start",
+                          padding: "6px 10px",
+                          borderRadius: 8,
+                          border: "1px solid #e5e7eb",
+                          background: "#fff",
+                          cursor: "pointer",
+                          fontSize: 13,
+                        }}
+                      >
+                        {showAllTodayCheckins ? "Thu gọn" : `Xem hết (${todayCheckins.length})`}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
-              <div
-                style={{
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 10,
-                  padding: 12,
-                  background: "#f8fafc",
-                }}
-              >
-                <h3 style={{ marginTop: 0 }}>Khách check-out hôm nay</h3>
+
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 12, background: "#f8fafc" }}>
+                <h3 style={{ marginTop: 0 }}>Danh sách trả phòng hôm nay</h3>
                 {todayCheckouts.length === 0 ? (
-                  <p>Không có check-out hôm nay.</p>
+                  <p>Không có khách trả phòng hôm nay.</p>
                 ) : (
                   <div style={{ display: "grid", gap: 8 }}>
-                    {todayCheckouts.map((b) => {
+                    <div
+                      style={{
+                        display: "grid",
+                        gap: 8,
+                        maxHeight: showAllTodayCheckouts ? 320 : "none",
+                        overflowY: showAllTodayCheckouts ? "auto" : "visible",
+                        paddingRight: showAllTodayCheckouts ? 4 : 0,
+                      }}
+                    >
+                    {(showAllTodayCheckouts ? todayCheckouts : todayCheckouts.slice(0, 5)).map((b, idx) => {
                       const id = b.booking_id || b.id;
+                      const roomNumber = roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
                       return (
-                        <div
-                          key={id}
-                          style={{
-                            border: "1px solid #e5e7eb",
-                            borderRadius: 8,
-                            padding: 10,
-                            background: "#fff",
-                          }}
-                        >
-                          <div style={{ fontWeight: 700 }}>
-                            {b.guest_full_name || "Khách"} · {b.room_type?.name || "Phòng"}
+                        <div key={`today-checkout-${id}-${idx}`} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 10, background: "#fff" }}>
+                          <div style={{ fontWeight: 700 }}>{b.guest_full_name || "Khách"} · P.{roomNumber}</div>
+                          <div style={{ fontSize: 13, color: "#4b5563" }}>{b.room_type?.name || "Phòng"} · {b.num_adults || 1} khách</div>
+                          <div style={{ marginTop: 6, fontSize: 12, color: "#6b7280" }}>
+                            Thông báo trả phòng trong ngày
                           </div>
-                          <div style={{ fontSize: 13, color: "#4b5563" }}>
-                            {b.check_in_date} → {b.check_out_date}
-                          </div>
-                          <div style={{ fontSize: 13, color: "#4b5563" }}>
-                            SĐT: {b.guest_phone || "--"}
-                          </div>
-                          <button
-                            onClick={() => setBookingStatus(id, "completed")}
-                            style={{
-                              marginTop: 8,
-                              padding: "6px 10px",
-                              borderRadius: 8,
-                              border: "1px solid #10b981",
-                              background: "#10b981",
-                              color: "#fff",
-                              cursor: "pointer",
-                            }}
-                          >
-                            Xác nhận check-out
-                          </button>
+                        </div>
+                      );
+                    })}
+                    </div>
+                    {todayCheckouts.length > 5 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllTodayCheckouts((v) => !v)}
+                        style={{
+                          justifySelf: "start",
+                          padding: "6px 10px",
+                          borderRadius: 8,
+                          border: "1px solid #e5e7eb",
+                          background: "#fff",
+                          cursor: "pointer",
+                          fontSize: 13,
+                        }}
+                      >
+                        {showAllTodayCheckouts ? "Thu gọn" : `Xem hết (${todayCheckouts.length})`}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 12, background: "#f8fafc" }}>
+                <h3 style={{ marginTop: 0 }}>Khách đang ở (lưu trú)</h3>
+                {inHouseGuests.length === 0 ? (
+                  <p>Hiện không có khách đang ở.</p>
+                ) : (
+                  <div style={{ display: "grid", gap: 8 }}>
+                    {inHouseGuests.slice(0, 8).map((b, idx) => {
+                      const id = b.booking_id || b.id;
+                      const roomNumber = roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
+                      return (
+                        <div key={`inhouse-${id}-${idx}`} style={{ border: "1px solid #e5e7eb", borderRadius: 8, padding: 10, background: "#fff" }}>
+                          <div style={{ fontWeight: 700 }}>{b.guest_full_name || "Khách"} · P.{roomNumber}</div>
+                          <div style={{ fontSize: 13, color: "#4b5563" }}>{b.check_in_date} → {b.check_out_date}</div>
                         </div>
                       );
                     })}
@@ -1036,7 +1740,7 @@ const StaffDashboard = () => {
 
             <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8 }}>
               <input
-                placeholder="Tìm theo tên, email, SĐT, loại phòng..."
+                placeholder="Tìm theo mã booking, tên, email, SĐT, loại phòng..."
                 value={bookingQuery}
                 onChange={(e) => setBookingQuery(e.target.value)}
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb", minWidth: 240 }}
@@ -1087,21 +1791,30 @@ const StaffDashboard = () => {
               </p>
             )}
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              {filteredBookings.map((b) => (
+              {filteredBookings.map((b, idx) => {
+                const isPendingBooking = String(b.status || "").toLowerCase() === "pending";
+                const bookingId = b.booking_id || b.id;
+                const isBookingUpdating = Boolean(bookingActionLoading[bookingId]);
+                const roomNumber = roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
+                return (
                 <div
-                  key={b.booking_id || b.id}
+                  key={`booking-row-${bookingId}-${idx}`}
                   style={{
-                    border: "1px solid #e5e7eb",
+                    border: `1px solid ${isPendingBooking ? "#fecaca" : "#e5e7eb"}`,
                     borderRadius: 10,
                     padding: 10,
                     display: "grid",
                     gridTemplateColumns: "1fr auto",
                     gap: 8,
+                    background: isPendingBooking ? "#fef2f2" : "#fff",
                   }}
                 >
                   <div>
                     <div style={{ fontWeight: 700 }}>
-                      {b.guest_full_name} — {b.room_type?.name || "Phòng"}
+                      {b.guest_full_name} — P.{roomNumber} · {b.room_type?.name || "Phòng"}
+                    </div>
+                    <div style={{ color: "#4b5563", fontSize: 13 }}>
+                      Mã booking: #{bookingId}
                     </div>
                     <div style={{ color: "#4b5563", fontSize: 13 }}>
                       {b.check_in_date} → {b.check_out_date} · {b.num_adults} khách
@@ -1110,22 +1823,53 @@ const StaffDashboard = () => {
                       Liên hệ: {b.guest_email || "--"} · {b.guest_phone || "--"}
                     </div>
                     <div style={{ color: "#4b5563", fontSize: 13 }}>
-                      Trạng thái: {b.status}
+                      Trạng thái: {BOOKING_STATUS_LABELS[b.status] || b.status}
                     </div>
                     <div style={{ color: "#1f2937", fontSize: 13, marginTop: 4 }}>
                       Ghi chú: {b.special_request || "—"}
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
                     <span style={{ fontWeight: 700 }}>
                       {formatRoomPrice(b.total_price, b.currency || b.room_type?.currency || "USD")}
                     </span>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end" }}>
+                      <button
+                        onClick={() => handleTodayCheckInAction(b)}
+                        disabled={isBookingUpdating}
+                        style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #93c5fd", background: "#eff6ff", cursor: isBookingUpdating ? "not-allowed" : "pointer", fontSize: 12, opacity: isBookingUpdating ? 0.6 : 1 }}
+                      >
+                        Nhận phòng
+                      </button>
+                      <button
+                        onClick={() => handleTodayCheckoutAction(b)}
+                        disabled={isBookingUpdating}
+                        style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #86efac", background: "#ecfdf5", cursor: isBookingUpdating ? "not-allowed" : "pointer", fontSize: 12, opacity: isBookingUpdating ? 0.6 : 1 }}
+                      >
+                        Trả phòng
+                      </button>
+                      <button
+                        onClick={() => openAddServiceForBooking(b)}
+                        disabled={isBookingUpdating}
+                        style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #d1d5db", background: "#fff", cursor: isBookingUpdating ? "not-allowed" : "pointer", fontSize: 12, opacity: isBookingUpdating ? 0.6 : 1 }}
+                      >
+                        Thêm dịch vụ
+                      </button>
+                      <button
+                        onClick={() => extendStay(b)}
+                        disabled={isBookingUpdating}
+                        style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #fde68a", background: "#fefce8", cursor: isBookingUpdating ? "not-allowed" : "pointer", fontSize: 12, opacity: isBookingUpdating ? 0.6 : 1 }}
+                      >
+                        Gia hạn lưu trú
+                      </button>
+                    </div>
                     <select
                       value={b.status}
+                      disabled={isBookingUpdating}
                       onChange={(e) =>
-                        setBookingStatus(b.booking_id || b.id, e.target.value)
+                        setBookingStatus(bookingId, e.target.value)
                       }
-                      style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                      style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb", opacity: isBookingUpdating ? 0.7 : 1 }}
                     >
                       <option value="pending">Chờ xác nhận</option>
                       <option value="confirmed">Đã xác nhận</option>
@@ -1135,7 +1879,8 @@ const StaffDashboard = () => {
                     </select>
                   </div>
                 </div>
-              ))}
+              );
+              })}
               {filteredBookings.length === 0 && !bookingsLoading && (
                 <p>Không có đặt phòng.</p>
               )}
@@ -1154,68 +1899,44 @@ const StaffDashboard = () => {
               boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
             }}
           >
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: 12,
-                marginBottom: 12,
-              }}
-            >
-              <ChartCard title="Phân bổ trạng thái phòng">
-                {roomStatusData.length > 0 ? (
-                  <BarChart data={roomStatusData} />
-                ) : (
-                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                )}
-              </ChartCard>
-              <ChartCard title="Phòng cần dọn">
-                <div style={{ fontSize: 28, fontWeight: 700 }}>
-                  {roomsNeedCleaning.length}
-                </div>
-                <div style={{ color: "#6b7280", fontSize: 13 }}>
-                  Đang ở trạng thái bẩn
-                </div>
-              </ChartCard>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Quản lý buồng phòng</h3>
+              <button
+                onClick={fetchRoomItems}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  border: "1px solid #e5e7eb",
+                  background: "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                Tải lại
+              </button>
             </div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <h3 style={{ margin: 0 }}>Danh sách phòng</h3>
-              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-                <label style={{ fontSize: 14 }}>Ngày xem trống:</label>
-                <input
-                  type="date"
-                  value={roomAvailabilityDate}
-                  onChange={(e) => setRoomAvailabilityDate(e.target.value)}
-                  style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                />
-                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14 }}>
-                  <input
-                    type="checkbox"
-                    checked={showOnlyAvailableOnDate}
-                    onChange={(e) => setShowOnlyAvailableOnDate(e.target.checked)}
-                  />
-                  Chỉ hiện phòng trống theo ngày
-                </label>
-                <button
-                  onClick={fetchRoomItems}
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(170px, 1fr))", gap: 10, marginBottom: 12 }}>
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#fff" }}>
+                <div style={{ fontSize: 12, color: "#6b7280" }}>Tổng số phòng</div>
+                <div style={{ fontSize: 22, fontWeight: 700 }}>{roomViewItems.length}</div>
+              </div>
+              {roomStatusKpis.map((kpi) => (
+                <div
+                  key={kpi.key}
                   style={{
-                    padding: "6px 10px",
-                    borderRadius: 8,
-                    border: "1px solid #e5e7eb",
-                    background: "#fff",
-                    cursor: "pointer",
+                    border: `1px solid ${kpi.border}`,
+                    borderRadius: 10,
+                    padding: 10,
+                    background: kpi.bg,
                   }}
                 >
-                  Tải lại
-                </button>
-              </div>
+                  <div style={{ fontSize: 12, color: kpi.color }}>
+                    {kpi.icon} {kpi.label}
+                  </div>
+                  <div style={{ fontSize: 22, fontWeight: 700, color: kpi.color }}>{kpi.value}</div>
+                </div>
+              ))}
             </div>
-            {roomItemsLoading && <p>Đang tải phòng...</p>}
-            {roomItemsError && (
-              <p style={{ color: "red" }}>
-                {roomItemsError.message || roomItemsError.detail || String(roomItemsError)}
-              </p>
-            )}
 
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
               <label style={{ fontSize: 14 }}>Trạng thái:</label>
@@ -1225,8 +1946,10 @@ const StaffDashboard = () => {
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
               >
                 <option value="">Tất cả</option>
-                <option value="available">Trống</option>
-                <option value="occupied">Đang ở</option>
+                <option value="vacant_clean">Phòng trống - sạch</option>
+                <option value="vacant_dirty">Phòng trống - bẩn</option>
+                <option value="occupied">Đang có khách</option>
+                <option value="cleaning">Đang dọn phòng</option>
                 <option value="maintenance">Bảo trì</option>
               </select>
               <label style={{ fontSize: 14 }}>Loại phòng:</label>
@@ -1242,162 +1965,219 @@ const StaffDashboard = () => {
                   </option>
                 ))}
               </select>
-              <label style={{ fontSize: 14 }}>Tầng:</label>
+              <label style={{ fontSize: 14 }}>Ngày:</label>
               <input
-                placeholder="VD: 3"
-                value={roomFloorFilter}
-                onChange={(e) => setRoomFloorFilter(e.target.value)}
-                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb", width: 90 }}
-              />
-              <label style={{ fontSize: 14 }}>Buồng phòng:</label>
-              <select
-                value={housekeepingFilter}
-                onChange={(e) => setHousekeepingFilter(e.target.value)}
+                type="date"
+                value={roomAvailabilityDate}
+                onChange={(e) => setRoomAvailabilityDate(e.target.value)}
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-              >
-                <option value="">Tất cả</option>
-                <option value="clean">Sạch</option>
-                <option value="dirty">Bẩn</option>
-                <option value="repair">Đang sửa</option>
-              </select>
+              />
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 14 }}>
+                <input
+                  type="checkbox"
+                  checked={showOnlyAvailableOnDate}
+                  onChange={(e) => setShowOnlyAvailableOnDate(e.target.checked)}
+                />
+                Chỉ hiện phòng trống theo ngày
+              </label>
             </div>
 
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 }}>
-              {filteredRoomItems.map((ri) => {
-                const roomId = ri.room_id || ri.id;
-                const hkStatus = housekeepingStatus[roomId] || "clean";
-                const occupiedStatuses = new Set(["pending", "confirmed", "checked_in", "completed"]);
-                const isOccupiedOnDate = bookings.some((b) => {
-                  const bRoomId = String(b.room_id || b.room?.room_id || b.room?.id || "");
-                  if (!bRoomId || bRoomId !== String(roomId)) return false;
-                  if (!occupiedStatuses.has(String(b.status || "").toLowerCase())) return false;
-                  const checkIn = toDateKey(b.check_in_date);
-                  const checkOut = toDateKey(b.check_out_date);
-                  if (!checkIn || !checkOut || !roomAvailabilityDate) return false;
-                  return roomAvailabilityDate >= checkIn && roomAvailabilityDate < checkOut;
-                });
-                return (
-                  <div
-                    key={roomId}
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 10 }}>
+              {Object.entries(ROOM_VIEW_META).map(([key, meta]) => (
+                <div key={key} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: "#4b5563" }}>
+                  <span
                     style={{
-                      border: "1px solid #e5e7eb",
-                      borderRadius: 10,
-                      padding: 10,
+                      width: 10,
+                      height: 10,
+                      borderRadius: 999,
+                      background: meta.color,
+                      border: `1px solid ${meta.border}`,
                     }}
-                  >
-                    <div style={{ fontWeight: 700 }}>
-                      {ri.room_number || "(no number)"} · {ri.status}
-                    </div>
-                    {roomAvailabilityDate && (
-                      <div
-                        style={{
-                          marginTop: 4,
-                          display: "inline-block",
-                          padding: "2px 8px",
-                          borderRadius: 999,
-                          fontSize: 12,
-                          fontWeight: 600,
-                          color: isOccupiedOnDate ? "#b91c1c" : "#166534",
-                          background: isOccupiedOnDate ? "#fee2e2" : "#dcfce7",
-                          border: isOccupiedOnDate ? "1px solid #fecaca" : "1px solid #bbf7d0",
-                        }}
-                      >
-                        {isOccupiedOnDate
-                          ? `Đã có booking ngày ${roomAvailabilityDate}`
-                          : `Trống ngày ${roomAvailabilityDate}`}
-                      </div>
-                    )}
-                    <div style={{ color: "#4b5563", fontSize: 13, display: "flex", flexDirection: "column", gap: 2 }}>
-                      <span>Loại: {ri.room_type?.name || ri.room_type_id || "--"}</span>
-                      {ri.floor ? <span>Tầng: {ri.floor}</span> : null}
-                      {parseFeatureList(ri.feature || ri.meta?.feature).length > 0 ? (
-                        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 4 }}>
-                          {parseFeatureList(ri.feature || ri.meta?.feature).map((item) => (
-                            <span
-                              key={`${roomId}-${item}`}
-                              style={{
-                                border: "1px solid #e5e7eb",
-                                borderRadius: 999,
-                                padding: "2px 8px",
-                                background: "#f8fafc",
-                                fontSize: 12,
-                                color: "#374151",
-                              }}
-                            >
-                              {item}
-                            </span>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                    <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
-                      <select
-                        value={ri.status}
-                        onChange={(e) =>
-                          updateRoomStatus(roomId, e.target.value)
-                        }
-                        style={{
-                          padding: 6,
-                          borderRadius: 8,
-                          border: "1px solid #e5e7eb",
-                          width: "100%",
-                        }}
-                      >
-                        <option value="available">Trống</option>
-                        <option value="occupied">Đang ở</option>
-                        <option value="maintenance">Đang dọn</option>
-                      </select>
-                      <select
-                        value={hkStatus}
-                        onChange={(e) =>
-                          setHousekeepingStatus((prev) => {
-                            const next = { ...prev, [roomId]: e.target.value };
-                            saveHousekeeping(roomId, next[roomId], housekeepingNotes[roomId] || "");
-                            return next;
-                          })
-                        }
-                        style={{
-                          padding: 6,
-                          borderRadius: 8,
-                          border: "1px solid #e5e7eb",
-                          width: "100%",
-                        }}
-                      >
-                        <option value="clean">Sạch</option>
-                        <option value="dirty">Bẩn</option>
-                        <option value="repair">Đang sửa chữa</option>
-                      </select>
-                      <textarea
-                        placeholder="Ghi chú tình trạng phòng"
-                        value={housekeepingNotes[roomId] || ""}
-                        onChange={(e) =>
-                          setHousekeepingNotes((prev) => ({
-                            ...prev,
-                            [roomId]: e.target.value,
-                          }))
-                        }
-                        onBlur={() =>
-                          saveHousekeeping(
-                            roomId,
-                            housekeepingStatus[roomId] || "clean",
-                            housekeepingNotes[roomId] || ""
-                          )
-                        }
-                        rows={2}
-                        style={{
-                          padding: 8,
-                          borderRadius: 8,
-                          border: "1px solid #e5e7eb",
-                          resize: "vertical",
-                        }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+                  />
+                  <span>{meta.icon} {meta.label}</span>
+                </div>
+              ))}
             </div>
+
+            {roomItemsLoading && <p>Đang tải phòng...</p>}
+            {roomItemsError && (
+              <p style={{ color: "red" }}>
+                {roomItemsError.message || roomItemsError.detail || String(roomItemsError)}
+              </p>
+            )}
+
+            <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr", gap: 12 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+                {filteredRoomItems.map((ri) => {
+                  const meta = ROOM_VIEW_META[ri.viewStatus] || ROOM_VIEW_META.vacant_clean;
+                  const isSelected = String(selectedRoomId || "") === String(ri.roomId);
+                  return (
+                    <div
+                      key={ri.roomId}
+                      onClick={() => setSelectedRoomId(ri.roomId)}
+                      style={{
+                        border: `1px solid ${isSelected ? "#2563eb" : meta.border}`,
+                        borderRadius: 10,
+                        padding: 10,
+                        background: meta.bg,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <strong>{ri.room_number || "(no number)"}</strong>
+                        <span style={{ fontSize: 12, color: meta.color, fontWeight: 700 }}>
+                          {meta.icon} {meta.label}
+                        </span>
+                      </div>
+                      <div style={{ marginTop: 4, fontSize: 13, color: "#4b5563" }}>
+                        {ri.room_type?.name || ri.room_type_id || "--"}
+                        {ri.floor ? ` · Tầng ${ri.floor}` : ""}
+                      </div>
+                      {roomAvailabilityDate && (
+                        <div style={{ marginTop: 6, fontSize: 12, color: ri.isOccupiedOnDate ? "#b91c1c" : "#166534" }}>
+                          {ri.isOccupiedOnDate
+                            ? `Đã có booking ngày ${roomAvailabilityDate}`
+                            : `Trống ngày ${roomAvailabilityDate}`}
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRoomQuickAction(ri, "start_cleaning");
+                          }}
+                          style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #fde68a", background: "#fefce8", cursor: "pointer", fontSize: 12 }}
+                        >
+                          Bắt đầu dọn
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRoomQuickAction(ri, "mark_clean");
+                          }}
+                          style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #86efac", background: "#f0fdf4", cursor: "pointer", fontSize: 12 }}
+                        >
+                          Đánh dấu sạch
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRoomQuickAction(ri, "report_issue");
+                          }}
+                          style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #fca5a5", background: "#fef2f2", cursor: "pointer", fontSize: 12 }}
+                        >
+                          Báo sự cố
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#fff" }}>
+                <div style={{ fontWeight: 700, marginBottom: 8 }}>Danh sách phòng cần xử lý</div>
+                <div style={{ display: "grid", gap: 8, maxHeight: 420, overflow: "auto" }}>
+                  {roomCleaningQueue.map((ri) => {
+                    const meta = ROOM_VIEW_META[ri.viewStatus] || ROOM_VIEW_META.vacant_dirty;
+                    return (
+                      <div
+                        key={`task-${ri.roomId}`}
+                        onClick={() => setSelectedRoomId(ri.roomId)}
+                        style={{
+                          border: `1px solid ${meta.border}`,
+                          borderRadius: 8,
+                          padding: 8,
+                          background: meta.bg,
+                          cursor: "pointer",
+                        }}
+                      >
+                        <div style={{ fontWeight: 700 }}>{ri.room_number}</div>
+                        <div style={{ fontSize: 12, color: meta.color }}>
+                          {meta.icon} {meta.label}
+                        </div>
+                        <div style={{ fontSize: 12, color: "#4b5563" }}>{ri.room_type?.name || "--"}</div>
+                      </div>
+                    );
+                  })}
+                  {roomCleaningQueue.length === 0 && (
+                    <div style={{ fontSize: 13, color: "#6b7280" }}>Không có phòng cần xử lý.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {selectedRoomDetail && (
+              <div style={{ marginTop: 12, border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#fff" }}>
+                <div style={{ fontWeight: 700, marginBottom: 8 }}>
+                  Chi tiết phòng {selectedRoomDetail.room_number || selectedRoomDetail.roomId}
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 8 }}>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>Loại phòng: {selectedRoomDetail.room_type?.name || "--"}</div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    Trạng thái tổng hợp: {ROOM_VIEW_META[selectedRoomDetail.viewStatus]?.label || selectedRoomDetail.viewStatus}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    Trạng thái phòng: {ROOM_RAW_STATUS_LABELS[selectedRoomDetail.status] || selectedRoomDetail.status}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    Trạng thái buồng phòng: {HOUSEKEEPING_STATUS_LABELS[selectedRoomDetail.hkStatus] || selectedRoomDetail.hkStatus}
+                  </div>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+                  <select
+                    value={selectedRoomDetail.status}
+                    onChange={(e) => updateRoomStatus(selectedRoomDetail.roomId, e.target.value)}
+                    style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  >
+                    <option value="available">Trống</option>
+                    <option value="occupied">Đang có khách</option>
+                    <option value="maintenance">Bảo trì</option>
+                  </select>
+                  <select
+                    value={selectedRoomDetail.hkStatus}
+                    onChange={(e) => applyHousekeepingStatus(selectedRoomDetail.roomId, e.target.value)}
+                    style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  >
+                    <option value="clean">Sạch</option>
+                    <option value="dirty">Bẩn</option>
+                    <option value="cleaning">Đang dọn</option>
+                    <option value="repair">Cần sửa chữa</option>
+                  </select>
+                </div>
+                <textarea
+                  placeholder="Ghi chú buồng phòng"
+                  value={housekeepingNotes[selectedRoomDetail.roomId] || ""}
+                  onChange={(e) =>
+                    setHousekeepingNotes((prev) => ({
+                      ...prev,
+                      [selectedRoomDetail.roomId]: e.target.value,
+                    }))
+                  }
+                  onBlur={() =>
+                    saveHousekeeping(
+                      selectedRoomDetail.roomId,
+                      housekeepingStatus[selectedRoomDetail.roomId] || selectedRoomDetail.hkStatus || "clean",
+                      housekeepingNotes[selectedRoomDetail.roomId] || ""
+                    )
+                  }
+                  rows={2}
+                  style={{
+                    marginTop: 8,
+                    padding: 8,
+                    borderRadius: 8,
+                    border: "1px solid #e5e7eb",
+                    width: "100%",
+                    resize: "vertical",
+                  }}
+                />
+              </div>
+            )}
+
             {filteredRoomItems.length === 0 && !roomItemsLoading && (
-              <p>Chưa có phòng.</p>
+              <p style={{ marginTop: 10 }}>Không có phòng theo bộ lọc hiện tại.</p>
             )}
           </section>
         )}
@@ -1435,14 +2215,27 @@ const StaffDashboard = () => {
                 onChange={(e) => setCustomerQuery(e.target.value)}
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb", minWidth: 260 }}
               />
+              <label style={{ fontSize: 14 }}>Nhóm hành vi:</label>
+              <select
+                value={customerClusterFilter}
+                onChange={(e) => setCustomerClusterFilter(e.target.value)}
+                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+              >
+                <option value="">Tất cả</option>
+                {customerClusterOptions.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 10, marginTop: 12 }}>
-              {filteredCustomerBookings.map((b) => {
-                const bookingId = b.booking_id || b.id;
-                const info = guestInfo[bookingId] || { id_type: "cccd", id_number: "" };
+              {filteredCustomerUsers.map((u, idx) => {
+                const lastBooking = u.last_booking || {};
+                const lastBookingId = lastBooking.booking_id || lastBooking.id;
                 return (
                 <div
-                  key={bookingId}
+                  key={`customer-card-${u.customer_key || u.user_id || lastBookingId || idx}-${idx}`}
                   style={{
                     border: "1px solid #e5e7eb",
                     borderRadius: 10,
@@ -1450,60 +2243,112 @@ const StaffDashboard = () => {
                   }}
                 >
                   <div style={{ fontWeight: 700 }}>
-                    {b.guest_full_name || b.guest_email || "Khách"}
+                    {u.guest_full_name || u.guest_email || `Khách ${u.customer_code || ""}`}
                   </div>
                   <div style={{ fontSize: 13, color: "#4b5563" }}>
-                    SĐT: {b.guest_phone || "--"}
+                    Mã khách: {u.customer_code || u.user_id || "--"}
                   </div>
                   <div style={{ fontSize: 13, color: "#4b5563" }}>
-                    CCCD/Hộ chiếu: {info.id_number || "--"}
+                    Email liên hệ: {u.guest_email || "--"}
                   </div>
                   <div style={{ fontSize: 13, color: "#4b5563" }}>
-                    Yêu cầu đặc biệt: {b.special_request || "—"}
+                    SĐT: {u.guest_phone || "--"}
                   </div>
-                  <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
-                    <select
-                      value={info.id_type || "cccd"}
-                      onChange={(e) =>
-                        setGuestInfo((prev) => ({
-                          ...prev,
-                          [bookingId]: { ...info, id_type: e.target.value },
-                        }))
-                      }
-                      onBlur={(e) =>
-                        saveGuestInfo(bookingId, {
-                          id_type: e.target.value,
-                          id_number: guestInfo[bookingId]?.id_number || info.id_number,
-                        })
-                      }
-                      style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                    >
-                      <option value="cccd">CCCD</option>
-                      <option value="passport">Hộ chiếu</option>
-                      <option value="other">Khác</option>
-                    </select>
-                    <input
-                      placeholder="Số CCCD/Hộ chiếu"
-                      value={info.id_number || ""}
-                      onChange={(e) =>
-                        setGuestInfo((prev) => ({
-                          ...prev,
-                          [bookingId]: { ...info, id_number: e.target.value },
-                        }))
-                      }
-                      onBlur={(e) =>
-                        saveGuestInfo(bookingId, {
-                          id_type: guestInfo[bookingId]?.id_type || info.id_type,
-                          id_number: e.target.value,
-                        })
-                      }
-                      style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                    />
+                  <div
+                    style={{
+                      marginTop: 10,
+                      border: "1px solid #dbeafe",
+                      background: "#f8fbff",
+                      borderRadius: 12,
+                      padding: 10,
+                      display: "grid",
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          fontWeight: 700,
+                          color: "#1d4ed8",
+                          background: "#dbeafe",
+                          borderRadius: 999,
+                          padding: "4px 8px",
+                        }}
+                      >
+                        Nhóm khách hàng
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          color: "#92400e",
+                          background: "#fef3c7",
+                          borderRadius: 999,
+                          padding: "4px 8px",
+                        }}
+                      >
+                        {u.cluster_source === "model" ? "Phổ biến với khách tương tự" : "Dựa trên ngữ cảnh hiện tại"}
+                      </span>
+                    </div>
+                    <div style={{ fontWeight: 700, color: "#111827" }}>
+                      {u.cluster_name || u.cluster_label || "Nhóm khách tương tự"}
+                    </div>
+                    <div style={{ fontSize: 13, color: "#4b5563" }}>
+                      {u.cluster_description || "--"}
+                    </div>
+                    {u.recommendations?.length ? (
+                      <div style={{ display: "grid", gap: 6 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: "#111827" }}>Dịch vụ nên gợi ý</div>
+                        {u.recommendations.slice(0, 3).map((item) => (
+                          <div
+                            key={item.addon_id || item.name}
+                            style={{
+                              border: "1px solid #e5e7eb",
+                              borderRadius: 10,
+                              background: "#fff",
+                              padding: 8,
+                              display: "grid",
+                              gap: 3,
+                            }}
+                          >
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                              <strong style={{ color: "#111827", fontSize: 13 }}>{item.name}</strong>
+                              <span style={{ fontSize: 12, color: "#4b5563" }}>
+                                {item.price ? formatRoomPrice(item.price, item.currency || "VND") : ""}
+                              </span>
+                            </div>
+                            <div style={{ fontSize: 12, color: "#4b5563" }}>{item.reason}</div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    {u.insights?.length ? (
+                      <div style={{ display: "grid", gap: 4 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: "#111827" }}>Insight hành vi</div>
+                        {u.insights.slice(0, 3).map((insight) => (
+                          <div key={insight} style={{ fontSize: 12, color: "#4b5563" }}>
+                            • {insight}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    CCCD/Hộ chiếu: {u.id_number || "--"}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    Số booking: {u.booking_count}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    Tổng chi tiêu: {formatRoomPrice(u.total_revenue, lastBooking.currency || lastBooking.room_type?.currency || "USD")}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#4b5563" }}>
+                    Booking gần nhất: #{lastBookingId || "--"} · {lastBooking.room_type?.name || "Phòng"} · {lastBooking.check_in_date || "--"}
                   </div>
                 </div>
               );
               })}
-              {filteredCustomerBookings.length === 0 && <p>Chưa có khách.</p>}
+              {filteredCustomerUsers.length === 0 && <p>Không có khách theo bộ lọc hiện tại.</p>}
             </div>
           </section>
         )}
@@ -1519,13 +2364,46 @@ const StaffDashboard = () => {
               boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
             }}
           >
-            <h3 style={{ marginTop: 0 }}>Thanh toán tại quầy</h3>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
+            <h3 style={{ marginTop: 0 }}>Quản lý thanh toán</h3>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 10 }}>
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#f8fafc" }}>
+                <div style={{ fontSize: 12, color: "#6b7280" }}>Tổng giao dịch</div>
+                <div style={{ fontSize: 22, fontWeight: 700 }}>{paymentRecords.length}</div>
+              </div>
+              <div style={{ border: "1px solid #86efac", borderRadius: 10, padding: 10, background: "#ecfdf5" }}>
+                <div style={{ fontSize: 12, color: "#047857" }}>Đã thanh toán</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#047857" }}>
+                  {paymentRecords.filter((i) => i.payment_status === "paid").length}
+                </div>
+              </div>
+              <div style={{ border: "1px solid #fdba74", borderRadius: 10, padding: 10, background: "#fff7ed" }}>
+                <div style={{ fontSize: 12, color: "#c2410c" }}>Chưa thanh toán</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#c2410c" }}>
+                  {paymentRecords.filter((i) => i.payment_status === "unpaid").length}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
               <input
-                placeholder="Tìm theo tên, email, mã đặt phòng..."
+                placeholder="Tìm theo mã giao dịch, khách, phòng, mã booking..."
                 value={paymentQuery}
                 onChange={(e) => setPaymentQuery(e.target.value)}
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb", minWidth: 240 }}
+              />
+              <input
+                type="date"
+                value={paymentDateFrom}
+                onChange={(e) => setPaymentDateFrom(e.target.value)}
+                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+              />
+              <span style={{ fontSize: 13, color: "#6b7280" }}>→</span>
+              <input
+                type="date"
+                value={paymentDateTo}
+                onChange={(e) => setPaymentDateTo(e.target.value)}
+                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
               />
               <label style={{ fontSize: 14 }}>Trạng thái:</label>
               <select
@@ -1538,102 +2416,145 @@ const StaffDashboard = () => {
                 <option value="unpaid">Chưa thanh toán</option>
               </select>
             </div>
-            <div style={{ display: "grid", gap: 10 }}>
-              {filteredPaymentBookings.map((b) => {
-                const id = b.booking_id || b.id;
-                const paid = !!paymentStatus[id];
-                const baseAmount = Number(b.total_price || 0);
-                const draft = paymentDraft[id] || {
-                  method: "cash",
-                  amount: baseAmount,
-                  note: "",
-                };
-                return (
-                  <div
-                    key={id}
-                    style={{
-                      border: "1px solid #e5e7eb",
-                      borderRadius: 10,
-                      padding: 10,
-                      display: "grid",
-                      gridTemplateColumns: "1fr auto",
-                      gap: 8,
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontWeight: 700 }}>
-                        {b.guest_full_name || b.guest_email || "Khách"}
-                      </div>
-                      <div style={{ fontSize: 13, color: "#4b5563" }}>
-                        Đặt phòng #{id} · {b.room_type?.name || "Phòng"}
-                      </div>
-                      <div style={{ fontSize: 13, color: "#4b5563" }}>
-                        Tổng tiền: {formatRoomPrice(baseAmount, b.currency || b.room_type?.currency || "USD")}
-                      </div>
-                      <div style={{ fontSize: 13, color: paid ? "#059669" : "#b45309" }}>
-                        {paid ? "Đã thanh toán" : "Chưa thanh toán"}
-                      </div>
-                      <div style={{ display: "grid", gap: 6, marginTop: 8 }}>
-                        <select
-                          value={draft.method || "cash"}
-                          onChange={(e) =>
-                            setPaymentDraft((prev) => ({
-                              ...prev,
-                              [id]: { ...draft, method: e.target.value },
-                            }))
-                          }
-                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                        >
-                          <option value="cash">Tiền mặt</option>
-                          <option value="card">Thẻ</option>
-                          <option value="transfer">Chuyển khoản</option>
-                          <option value="other">Khác</option>
-                        </select>
-                        <input
-                          placeholder="Ghi chú thanh toán"
-                          value={draft.note || ""}
-                          onChange={(e) =>
-                            setPaymentDraft((prev) => ({
-                              ...prev,
-                              [id]: { ...draft, note: e.target.value },
-                            }))
-                          }
-                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                        />
-                      </div>
-                    </div>
-                    <div style={{ display: "grid", gap: 6 }}>
-                      <button
-                        onClick={() => markPaid(id)}
-                        style={{
-                          padding: "6px 10px",
-                          borderRadius: 8,
-                          border: "1px solid #10b981",
-                          background: paid ? "#d1fae5" : "#10b981",
-                          color: paid ? "#065f46" : "#fff",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Ghi nhận thanh toán
-                      </button>
-                      <button
-                        onClick={() => alert("Đã gửi hóa đơn (demo).")}
-                        style={{
-                          padding: "6px 10px",
-                          borderRadius: 8,
-                          border: "1px solid #e5e7eb",
-                          background: "#fff",
-                          cursor: "pointer",
-                        }}
-                      >
-                        In / gửi hóa đơn
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {filteredPaymentBookings.length === 0 && <p>Chưa có đặt phòng.</p>}
+            <div style={{ overflowX: "auto", border: "1px solid #e5e7eb", borderRadius: 10 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 980 }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", textAlign: "left" }}>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Mã giao dịch</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Khách hàng</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Phòng</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Tiền phòng</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Phí dịch vụ</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Tổng tiền</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Phương thức</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Trạng thái</th>
+                    <th style={{ padding: 10, borderBottom: "1px solid #e5e7eb" }}>Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredPaymentRecords.map((record) => {
+                    const draft = paymentDraft[record.booking_id] || {
+                      method: record.payment_method || "cash",
+                      amount: record.total_amount,
+                      note: "",
+                    };
+                    const paid = record.payment_status === "paid";
+                    return (
+                      <tr key={record.payment_reference} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                        <td style={{ padding: 10, fontWeight: 600 }}>{record.payment_reference}</td>
+                        <td style={{ padding: 10 }}>{record.customer_name}</td>
+                        <td style={{ padding: 10 }}>P.{record.room_number}</td>
+                        <td style={{ padding: 10 }}>{formatRoomPrice(record.room_charge, record.booking?.currency || record.booking?.room_type?.currency || "USD")}</td>
+                        <td style={{ padding: 10 }}>{formatRoomPrice(record.service_charge, record.booking?.currency || record.booking?.room_type?.currency || "USD")}</td>
+                        <td style={{ padding: 10, fontWeight: 700 }}>{formatRoomPrice(record.total_amount, record.booking?.currency || record.booking?.room_type?.currency || "USD")}</td>
+                        <td style={{ padding: 10 }}>
+                          <select
+                            value={draft.method || "cash"}
+                            onChange={(e) =>
+                              setPaymentDraft((prev) => ({
+                                ...prev,
+                                [record.booking_id]: { ...draft, method: e.target.value },
+                              }))
+                            }
+                            style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                          >
+                            <option value="cash">Tiền mặt</option>
+                            <option value="card">Thẻ</option>
+                            <option value="transfer">Chuyển khoản ngân hàng</option>
+                          </select>
+                        </td>
+                        <td style={{ padding: 10 }}>
+                          <span
+                            style={{
+                              padding: "2px 8px",
+                              borderRadius: 999,
+                              border: paid ? "1px solid #86efac" : "1px solid #fdba74",
+                              background: paid ? "#ecfdf5" : "#fff7ed",
+                              color: paid ? "#047857" : "#c2410c",
+                              fontSize: 12,
+                              fontWeight: 600,
+                            }}
+                          >
+                            {paid ? "Đã thanh toán" : "Chưa thanh toán"}
+                          </span>
+                        </td>
+                        <td style={{ padding: 10 }}>
+                          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                            <button
+                              onClick={() => setSelectedPaymentRecordId(record.payment_reference)}
+                              style={{ padding: "4px 8px", borderRadius: 8, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer", fontSize: 12 }}
+                            >
+                              Chi tiết
+                            </button>
+                            <button
+                              onClick={() => markPaid(record.booking_id)}
+                              style={{
+                                padding: "4px 8px",
+                                borderRadius: 8,
+                                border: "1px solid #10b981",
+                                background: paid ? "#d1fae5" : "#10b981",
+                                color: paid ? "#065f46" : "#fff",
+                                cursor: "pointer",
+                                fontSize: 12,
+                              }}
+                            >
+                              Ghi nhận
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredPaymentRecords.length === 0 && (
+                    <tr>
+                      <td colSpan={9} style={{ padding: 12, color: "#6b7280" }}>
+                        Không có giao dịch theo bộ lọc hiện tại.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
+
+            {selectedPaymentRecordId && (
+              <div style={{ marginTop: 10, border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#fff" }}>
+                {(() => {
+                  const record = filteredPaymentRecords.find((item) => item.payment_reference === selectedPaymentRecordId)
+                    || paymentRecords.find((item) => item.payment_reference === selectedPaymentRecordId);
+                  if (!record) return <div>Không tìm thấy giao dịch.</div>;
+                  return (
+                    <div style={{ display: "grid", gap: 6 }}>
+                      <div style={{ fontWeight: 700 }}>Chi tiết giao dịch {record.payment_reference}</div>
+                      <div style={{ fontSize: 13, color: "#4b5563" }}>Khách hàng: {record.customer_name}</div>
+                      <div style={{ fontSize: 13, color: "#4b5563" }}>Phòng: P.{record.room_number} · {record.booking?.room_type?.name || "Phòng"}</div>
+                      <div style={{ fontSize: 13, color: "#4b5563" }}>
+                        Tiền phòng: {formatRoomPrice(record.room_charge, record.booking?.currency || record.booking?.room_type?.currency || "USD")}
+                      </div>
+                      <div style={{ fontSize: 13, color: "#4b5563" }}>
+                        Phí dịch vụ: {formatRoomPrice(record.service_charge, record.booking?.currency || record.booking?.room_type?.currency || "USD")}
+                      </div>
+                      <div style={{ fontSize: 13, color: "#111827", fontWeight: 700 }}>
+                        Tổng tiền: {formatRoomPrice(record.total_amount, record.booking?.currency || record.booking?.room_type?.currency || "USD")}
+                      </div>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          onClick={() => alert("Đã gửi biên nhận thanh toán (demo).")}
+                          style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer" }}
+                        >
+                          In / gửi biên nhận
+                        </button>
+                        <button
+                          onClick={() => setSelectedPaymentRecordId(null)}
+                          style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb", background: "#fff", cursor: "pointer" }}
+                        >
+                          Đóng chi tiết
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
           </section>
         )}
 
@@ -1648,130 +2569,264 @@ const StaffDashboard = () => {
               boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
             }}
           >
-            <h3 style={{ marginTop: 0 }}>Dịch vụ phát sinh</h3>
+            <h3 style={{ marginTop: 0 }}>Quản lý dịch vụ khách sạn</h3>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, background: "#f8fafc" }}>
+                <div style={{ fontSize: 12, color: "#6b7280" }}>Dịch vụ trong catalog</div>
+                <div style={{ fontSize: 22, fontWeight: 700 }}>{serviceCatalog.length}</div>
+              </div>
+              <div style={{ border: "1px solid #bfdbfe", borderRadius: 10, padding: 10, background: "#eff6ff" }}>
+                <div style={{ fontSize: 12, color: "#1d4ed8" }}>Khách đang lưu trú</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#1d4ed8" }}>{inHouseServiceBookings.length}</div>
+              </div>
+              <div style={{ border: "1px solid #bbf7d0", borderRadius: 10, padding: 10, background: "#ecfdf5" }}>
+                <div style={{ fontSize: 12, color: "#047857" }}>Dịch vụ đã ghi nhận</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: "#047857" }}>{serviceUsageRows.length}</div>
+              </div>
+            </div>
+
+            <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, marginBottom: 12 }}>
+              <div style={{ fontWeight: 700, marginBottom: 8 }}>Danh sách dịch vụ khách sạn (Service Catalog)</div>
+              {serviceCatalogError ? (
+                <div style={{ color: "#b91c1c", fontSize: 13, marginBottom: 8 }}>
+                  Không tải được danh mục dịch vụ từ database.
+                </div>
+              ) : null}
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 560 }}>
+                  <thead>
+                    <tr style={{ background: "#f8fafc", textAlign: "left" }}>
+                      <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Mã DV</th>
+                      <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Tên dịch vụ</th>
+                      <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Loại</th>
+                      <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Đơn giá</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {serviceCatalog.map((svc) => (
+                      <tr key={svc.service_id} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                        <td style={{ padding: 8, fontWeight: 600 }}>{svc.service_id}</td>
+                        <td style={{ padding: 8 }}>{svc.service_name}</td>
+                        <td style={{ padding: 8 }}>{SERVICE_LABELS[svc.service_type] || svc.service_type}</td>
+                        <td style={{ padding: 8 }}>{formatRoomPrice(svc.price, "VND")}</td>
+                      </tr>
+                    ))}
+                    {serviceCatalog.length === 0 && (
+                      <tr>
+                        <td colSpan={4} style={{ padding: 8, color: "#6b7280" }}>
+                          Chưa có dữ liệu dịch vụ từ database.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 10, marginBottom: 12 }}>
+              <div style={{ fontWeight: 700, marginBottom: 8 }}>Thêm dịch vụ cho khách đang lưu trú</div>
+              <div style={{ display: "grid", gap: 10 }}>
+                {inHouseServiceBookings.map((b) => {
+                  const id = b.booking_id || b.id;
+                  const roomNumber = roomNumberById[String(b.room_id || b.room?.room_id || b.room?.id || "")] || "--";
+                  const draft = serviceDraft[id] || { service_id: "", type: "", quantity: 1, unit_price: "", note: "" };
+                  const selectedService = serviceCatalog.find((svc) => svc.service_id === draft.service_id);
+                  const unitPrice = Number(draft.unit_price || selectedService?.price || 0);
+                  const quantity = Math.max(1, Number(draft.quantity || 1));
+                  const total = unitPrice * quantity;
+                  return (
+                    <div
+                      key={`service-booking-${id}`}
+                      style={{
+                        border: "1px solid #e5e7eb",
+                        borderRadius: 10,
+                        padding: 10,
+                        background: "#fff",
+                      }}
+                    >
+                      <div style={{ fontWeight: 700 }}>
+                        {b.guest_full_name || b.guest_email || "Khách"} · Phòng {roomNumber} · Booking #{id}
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 2fr auto", gap: 8, marginTop: 8 }}>
+                        <select
+                          value={draft.service_id || ""}
+                          onChange={(e) => {
+                            const serviceId = e.target.value;
+                            const svc = serviceCatalog.find((item) => item.service_id === serviceId);
+                            setServiceDraft((prev) => ({
+                              ...prev,
+                              [id]: {
+                                ...draft,
+                                service_id: serviceId,
+                                type: svc?.service_type || "",
+                                unit_price: svc?.price || "",
+                              },
+                            }));
+                          }}
+                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                        >
+                          <option value="">Chọn dịch vụ</option>
+                          {serviceCatalog.map((svc) => (
+                            <option key={svc.service_id} value={svc.service_id}>
+                              {svc.service_name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min="1"
+                          value={draft.quantity || 1}
+                          onChange={(e) =>
+                            setServiceDraft((prev) => ({
+                              ...prev,
+                              [id]: { ...draft, quantity: e.target.value },
+                            }))
+                          }
+                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                        />
+                        <input
+                          type="number"
+                          value={draft.unit_price || ""}
+                          onChange={(e) =>
+                            setServiceDraft((prev) => ({
+                              ...prev,
+                              [id]: { ...draft, unit_price: e.target.value },
+                            }))
+                          }
+                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                        />
+                        <input
+                          placeholder="Ghi chú"
+                          value={draft.note || ""}
+                          onChange={(e) =>
+                            setServiceDraft((prev) => ({
+                              ...prev,
+                              [id]: { ...draft, note: e.target.value },
+                            }))
+                          }
+                          style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                        />
+                        <button
+                          onClick={() => addServiceCharge(id)}
+                          style={{
+                            padding: "6px 10px",
+                            borderRadius: 8,
+                            border: "1px solid #2563eb",
+                            background: "#2563eb",
+                            color: "#fff",
+                            cursor: "pointer",
+                          }}
+                        >
+                          Thêm
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 12, color: "#4b5563", marginTop: 6 }}>
+                        Thành tiền: <strong>{formatRoomPrice(total, "VND")}</strong>
+                      </div>
+                    </div>
+                  );
+                })}
+                {inHouseServiceBookings.length === 0 && (
+                  <div style={{ fontSize: 13, color: "#6b7280" }}>Hiện không có khách đang lưu trú để thêm dịch vụ.</div>
+                )}
+              </div>
+            </div>
+
+            <div style={{ fontWeight: 700, marginBottom: 8 }}>Dịch vụ khách đã sử dụng</div>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 8 }}>
               <input
-                placeholder="Tìm theo tên, email, mã đặt phòng..."
+                placeholder="Tìm theo khách, phòng, dịch vụ, mã booking..."
                 value={serviceQuery}
                 onChange={(e) => setServiceQuery(e.target.value)}
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb", minWidth: 240 }}
               />
-              <label style={{ fontSize: 14 }}>Loại dịch vụ:</label>
+              <label style={{ fontSize: 14 }}>Dịch vụ:</label>
               <select
                 value={serviceTypeFilter}
                 onChange={(e) => setServiceTypeFilter(e.target.value)}
                 style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
               >
                 <option value="">Tất cả</option>
-                <option value="food">Ăn uống</option>
-                <option value="laundry">Giặt là</option>
-                <option value="spa">Spa</option>
-                <option value="other">Khác</option>
+                {serviceCatalog.map((svc) => (
+                  <option key={svc.service_id} value={svc.service_id}>
+                    {svc.service_name}
+                  </option>
+                ))}
+              </select>
+              <label style={{ fontSize: 14 }}>Trạng thái:</label>
+              <select
+                value={serviceStatusFilter}
+                onChange={(e) => setServiceStatusFilter(e.target.value)}
+                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+              >
+                <option value="">Tất cả</option>
+                <option value="completed">Đã ghi nhận</option>
               </select>
             </div>
-            <div style={{ display: "grid", gap: 12 }}>
-              {filteredServiceBookings.map((b) => {
-                const id = b.booking_id || b.id;
-                const draft = serviceDraft[id] || { type: "", amount: "", note: "" };
-                const history = serviceHistory[id] || [];
-                const totalExtra = history.reduce((sum, h) => sum + (Number(h.amount) || 0), 0);
-                return (
-                  <div
-                    key={id}
-                    style={{
-                      border: "1px solid #e5e7eb",
-                      borderRadius: 10,
-                      padding: 10,
-                    }}
-                  >
-                    <div style={{ fontWeight: 700 }}>
-                      {b.guest_full_name || b.guest_email || "Khách"} · Đặt phòng #{id}
-                    </div>
-                    <div style={{ fontSize: 13, color: "#4b5563", marginBottom: 8 }}>
-                      Tổng chi phí phát sinh: {formatRoomPrice(totalExtra, b.currency || b.room_type?.currency || "USD")}
-                    </div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 2fr auto", gap: 8 }}>
-                      <select
-                        value={draft.type}
-                        onChange={(e) =>
-                          setServiceDraft((prev) => ({
-                            ...prev,
-                            [id]: { ...draft, type: e.target.value },
-                          }))
-                        }
-                        style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                      >
-                        <option value="">Chọn dịch vụ</option>
-                        <option value="food">Ăn uống</option>
-                        <option value="laundry">Giặt là</option>
-                        <option value="spa">Spa</option>
-                        <option value="other">Khác</option>
-                      </select>
-                      <input
-                        type="number"
-                        placeholder="Chi phí"
-                        value={draft.amount}
-                        onChange={(e) =>
-                          setServiceDraft((prev) => ({
-                            ...prev,
-                            [id]: { ...draft, amount: e.target.value },
-                          }))
-                        }
-                        style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                      />
-                      <input
-                        placeholder="Ghi chú"
-                        value={draft.note || ""}
-                        onChange={(e) =>
-                          setServiceDraft((prev) => ({
-                            ...prev,
-                            [id]: { ...draft, note: e.target.value },
-                          }))
-                        }
-                        style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                      />
-                      <button
-                        onClick={() => addServiceCharge(id)}
-                        style={{
-                          padding: "6px 10px",
-                          borderRadius: 8,
-                          border: "1px solid #2563eb",
-                          background: "#2563eb",
-                          color: "#fff",
-                          cursor: "pointer",
-                        }}
-                      >
-                        Thêm
-                      </button>
-                    </div>
-                    {history.length > 0 && (
-                      <div style={{ marginTop: 10, display: "grid", gap: 6 }}>
-                        {history.map((h, idx) => (
-                          <div
-                            key={`${id}-${idx}`}
-                            style={{
-                              display: "flex",
-                              justifyContent: "space-between",
-                              fontSize: 13,
-                              color: "#4b5563",
-                            }}
-                          >
-                            <span>{SERVICE_LABELS[h.type] || h.type} {h.note ? `· ${h.note}` : ""}</span>
-                            <strong>{formatRoomPrice(Number(h.amount || 0), b.currency || b.room_type?.currency || "USD")}</strong>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {filteredServiceBookings.length === 0 && <p>Chưa có đặt phòng.</p>}
+            <div style={{ overflowX: "auto", border: "1px solid #e5e7eb", borderRadius: 10 }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", minWidth: 900 }}>
+                <thead>
+                  <tr style={{ background: "#f8fafc", textAlign: "left" }}>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Mã DV</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Tên dịch vụ</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Đơn giá</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Khách hàng</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Phòng</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Số lượng</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Thành tiền</th>
+                    <th style={{ padding: 8, borderBottom: "1px solid #e5e7eb" }}>Trạng thái</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredServiceUsageRows.map((row, idx) => (
+                    <tr key={`${row.service_id}-${row.booking_id}-${idx}`} style={{ borderBottom: "1px solid #f1f5f9" }}>
+                      <td style={{ padding: 8, fontWeight: 600 }}>{row.service_id}</td>
+                      <td style={{ padding: 8 }}>{row.service_name}</td>
+                      <td style={{ padding: 8 }}>{formatRoomPrice(row.price, "VND")}</td>
+                      <td style={{ padding: 8 }}>{row.customer_name}</td>
+                      <td style={{ padding: 8 }}>P.{row.room_number}</td>
+                      <td style={{ padding: 8 }}>{row.quantity}</td>
+                      <td style={{ padding: 8, fontWeight: 700 }}>{formatRoomPrice(row.total_amount, "VND")}</td>
+                      <td style={{ padding: 8 }}>
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            border: "1px solid #86efac",
+                            background: "#ecfdf5",
+                            color: "#047857",
+                            fontSize: 12,
+                            fontWeight: 600,
+                          }}
+                        >
+                          Đã ghi nhận
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredServiceUsageRows.length === 0 && (
+                    <tr>
+                      <td colSpan={8} style={{ padding: 10, color: "#6b7280" }}>
+                        Không có dữ liệu dịch vụ theo bộ lọc hiện tại.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </section>
         )}
 
         {/* Thông báo */}
-        {tab === "Thông báo" && (
+        {false && tab === "Thông báo" && (
           <section
             style={{
               border: "1px solid #e5e7eb",
@@ -1781,22 +2836,132 @@ const StaffDashboard = () => {
               boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
             }}
           >
-            <h3 style={{ marginTop: 0 }}>Thông báo & nhắc việc</h3>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+              <h3 style={{ margin: 0 }}>Thông báo & nhắc việc</h3>
+              <div style={{ fontSize: 13, color: "#4b5563" }}>
+                Chưa đọc: <strong>{unreadNotificationCount}</strong>
+              </div>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
+              <label style={{ fontSize: 14 }}>Loại:</label>
+              <select
+                value={notificationTypeFilter}
+                onChange={(e) => setNotificationTypeFilter(e.target.value)}
+                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+              >
+                <option value="">Tất cả</option>
+                <option value="booking">Đặt phòng</option>
+                <option value="housekeeping">Buồng phòng</option>
+                <option value="payment">Thanh toán</option>
+                <option value="service">Dịch vụ</option>
+              </select>
+              <label style={{ fontSize: 14 }}>Trạng thái:</label>
+              <select
+                value={notificationReadFilter}
+                onChange={(e) => setNotificationReadFilter(e.target.value)}
+                style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
+              >
+                <option value="all">Tất cả</option>
+                <option value="unread">Chưa đọc</option>
+                <option value="read">Đã đọc</option>
+              </select>
+              <button
+                onClick={() => {
+                  const next = {};
+                  notifications.forEach((n) => {
+                    next[n.id] = true;
+                  });
+                  setNotificationReadMap(next);
+                }}
+                style={{
+                  padding: "6px 10px",
+                  borderRadius: 8,
+                  border: "1px solid #e5e7eb",
+                  background: "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                Đánh dấu đã đọc tất cả
+              </button>
+            </div>
+
             <div style={{ display: "grid", gap: 8 }}>
-              {notifications.map((n, idx) => (
-                <div
-                  key={`${n.type}-${idx}`}
-                  style={{
-                    border: "1px solid #e5e7eb",
-                    borderRadius: 10,
-                    padding: 10,
-                    background: "#f8fafc",
-                  }}
-                >
-                  {n.text}
-                </div>
-              ))}
-              {notifications.length === 0 && <p>Chưa có thông báo.</p>}
+              {filteredNotifications.map((n) => {
+                const meta = NOTIFICATION_META[n.type] || NOTIFICATION_META.booking;
+                const isRead = !!notificationReadMap[n.id];
+                return (
+                  <div
+                    key={n.id}
+                    style={{
+                      border: `1px solid ${meta.border}`,
+                      borderRadius: 10,
+                      padding: 10,
+                      background: isRead ? "#fff" : meta.bg,
+                      display: "grid",
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            border: `1px solid ${meta.border}`,
+                            color: meta.color,
+                            fontSize: 12,
+                            fontWeight: 700,
+                            background: "#fff",
+                          }}
+                        >
+                          {meta.icon} {meta.label}
+                        </span>
+                        {!isRead ? (
+                          <span style={{ fontSize: 12, color: "#dc2626", fontWeight: 700 }}>Mới</span>
+                        ) : (
+                          <span style={{ fontSize: 12, color: "#6b7280" }}>Đã đọc</span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: 12, color: "#6b7280" }}>
+                        {new Date(n.created_at || Date.now()).toLocaleString("vi-VN")}
+                      </span>
+                    </div>
+                    <div style={{ color: "#1f2937", fontSize: 14 }}>{n.text}</div>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <button
+                        onClick={() => handleNotificationAction(n)}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 8,
+                          border: `1px solid ${meta.border}`,
+                          background: "#fff",
+                          color: meta.color,
+                          cursor: "pointer",
+                          fontSize: 12,
+                          fontWeight: 600,
+                        }}
+                      >
+                        {n.action_label || "Xử lý"}
+                      </button>
+                      <button
+                        onClick={() => markNotificationRead(n.id, !isRead)}
+                        style={{
+                          padding: "4px 10px",
+                          borderRadius: 8,
+                          border: "1px solid #e5e7eb",
+                          background: "#fff",
+                          cursor: "pointer",
+                          fontSize: 12,
+                        }}
+                      >
+                        {isRead ? "Đánh dấu chưa đọc" : "Đánh dấu đã đọc"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {filteredNotifications.length === 0 && <p>Không có thông báo theo bộ lọc hiện tại.</p>}
             </div>
           </section>
         )}

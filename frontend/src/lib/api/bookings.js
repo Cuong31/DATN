@@ -71,6 +71,21 @@ export const getBookingById = async (id) => {
   }
 };
 
+export const getBookingStayReview = async (id) => {
+  try {
+    const response = await apiClient.get(API_ENDPOINTS.bookings.stayReview(id));
+    return {
+      success: true,
+      data: response.data,
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: error.response?.data || error.message,
+    };
+  }
+};
+
 // POST - Create new booking
 export const createBooking = async (bookingData) => {
   try {

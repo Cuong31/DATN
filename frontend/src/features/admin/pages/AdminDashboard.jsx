@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Navbar from "../../../shared/components/layout/Navbar";
 import Footer from "../../../shared/components/layout/Footer";
 import {
@@ -17,12 +17,28 @@ import {
   getRoomStats,
 } from "../../../lib/api/roomItems"; // physical rooms
 import { getAmenityStats } from "../../../lib/api/amenities";
-import { getBookings, updateBooking } from "../../../lib/api/bookings";
+import { listAddons } from "../../../lib/api/addons";
 import { getBookingCustomerStats } from "../../../lib/api/bookings";
 import { listUsers, updateUserProfile, createUserProfile } from "../../../lib/api/users";
 import { deleteUserProfile } from "../../../lib/api/users";
 import { useAmenities } from "../../../lib/hooks/useAmenities";
 import { formatRoomPrice } from "../../../lib/utils/pricing";
+import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
+import {
+  ResponsiveContainer,
+  LineChart as RechartsLineChart,
+  BarChart as RechartsBarChart,
+  ComposedChart as RechartsComposedChart,
+  PieChart as RechartsPieChart,
+  Pie as RechartsPie,
+  Cell as RechartsCell,
+  Line as RechartsLine,
+  Bar as RechartsBar,
+  CartesianGrid,
+  XAxis,
+  YAxis,
+  Tooltip,
+} from "recharts";
 
 const emptyRoom = {
   name: "",
@@ -39,13 +55,74 @@ const emptyRoom = {
 };
 
 const VIEW_MODES = ["Chỉnh sửa", "Thống kê"];
-const EDIT_TABS = ["Hệ thống & Users", "Phòng & Giá", "Đặt phòng"];
+const EDIT_TABS = [
+  "Phòng & Giá",
+  "Dịch vụ",
+  "Hệ thống & Users",
+];
 const STATS_TABS = [
   "Doanh thu theo thời gian",
   "Số lượng đặt phòng",
   "Tỷ lệ dùng dịch vụ bổ sung",
-  "Phân tích hành vi khách hàng",
 ];
+
+const ADMIN_MODULE_MAP = [
+  {
+    name: "Executive Dashboard",
+    status: "done",
+    currentTab: "Tổng quan",
+    api: "bookings, roomItems, roomStats, chartStats",
+    nextAction: "Bo sung canh bao overbooking/no-show theo nguong.",
+  },
+  {
+    name: "Reservations & Front Desk",
+    status: "done",
+    currentTab: "Đặt phòng",
+    api: "getBookings, updateBooking",
+    nextAction: "Them check-in/check-out 1 cham + booking calendar.",
+  },
+  {
+    name: "Rooms, Inventory & Pricing",
+    status: "done",
+    currentTab: "Phòng & Giá",
+    api: "rooms, roomItems, seasonal-pricing",
+    nextAction: "Them stop-sell, min/max stay theo ngay.",
+  },
+  {
+    name: "Service Analytics",
+    status: "done",
+    currentTab: "Dịch vụ",
+    api: "getAmenityStats",
+    nextAction: "Them doanh thu theo tung dich vu bo sung.",
+  },
+  {
+    name: "Revenue Intelligence",
+    status: "done",
+    currentTab: "Báo cáo + Thống kê",
+    api: "chart-stats, roomStats, booking-customer-stats",
+    nextAction: "Them du bao 7/30/90 ngay va pickup trend.",
+  },
+  {
+    name: "CRM & Loyalty",
+    status: "in_progress",
+    currentTab: "CRM",
+    api: "booking-customer-stats",
+    nextAction: "Them profile 360, segmentation VIP, loyalty points.",
+  },
+  {
+    name: "Security, RBAC, Audit",
+    status: "in_progress",
+    currentTab: "Hệ thống & Users",
+    api: "users API + role update",
+    nextAction: "Them permission matrix + audit log chi tiet.",
+  },
+];
+
+const STATUS_META = {
+  done: { label: "Da co", bg: "#dcfce7", color: "#166534" },
+  in_progress: { label: "Dang trien khai", bg: "#fef3c7", color: "#92400e" },
+  planned: { label: "Ke hoach", bg: "#e0e7ff", color: "#3730a3" },
+};
 
 const chartColors = [
   "#2563eb",
@@ -77,6 +154,231 @@ const ChartCard = ({ title, subtitle, children }) => (
     {children}
   </div>
 );
+
+const MetricCard = ({ label, value, hint, tone = "neutral" }) => {
+  const toneMap = {
+    neutral: { bg: "#f8fafc", border: "#e5e7eb", value: "#111827" },
+    success: { bg: "#ecfdf3", border: "#bbf7d0", value: "#166534" },
+    warning: { bg: "#fffbeb", border: "#fde68a", value: "#92400e" },
+    info: { bg: "#eff6ff", border: "#bfdbfe", value: "#1d4ed8" },
+  };
+  const currentTone = toneMap[tone] || toneMap.neutral;
+  return (
+    <div
+      style={{
+        border: `1px solid ${currentTone.border}`,
+        borderRadius: 10,
+        padding: 12,
+        background: currentTone.bg,
+        display: "grid",
+        gap: 4,
+      }}
+    >
+      <div style={{ fontSize: 12, color: "#6b7280" }}>{label}</div>
+      <div style={{ fontSize: 20, fontWeight: 700, color: currentTone.value }}>{value}</div>
+      {hint ? <div style={{ fontSize: 12, color: "#4b5563" }}>{hint}</div> : null}
+    </div>
+  );
+};
+
+const RoomPriceToolbar = ({ onAddRoomType, onAddRoom }) => (
+  <div
+    style={{
+      border: "1px solid #e5e7eb",
+      borderRadius: 12,
+      padding: 12,
+      background: "#fff",
+      boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
+      display: "flex",
+      gap: 8,
+      flexWrap: "wrap",
+      alignItems: "center",
+      marginBottom: 12,
+    }}
+  >
+    <button
+      type="button"
+      onClick={onAddRoomType}
+      style={{
+        padding: "9px 12px",
+        borderRadius: 8,
+        border: "1px solid #2563eb",
+        background: "#eff6ff",
+        color: "#1d4ed8",
+        cursor: "pointer",
+        fontWeight: 600,
+      }}
+    >
+      Thêm loại phòng
+    </button>
+    <button
+      type="button"
+      onClick={onAddRoom}
+      style={{
+        padding: "9px 12px",
+        borderRadius: 8,
+        border: "1px solid #16a34a",
+        background: "#ecfdf3",
+        color: "#166534",
+        cursor: "pointer",
+        fontWeight: 600,
+      }}
+    >
+      Thêm phòng
+    </button>
+  </div>
+);
+
+const RoomTypeList = ({
+  roomTypes,
+  selectedRoomTypeId,
+  onSelectRoomType,
+}) => (
+  <section
+    style={{
+      border: "1px solid #e5e7eb",
+      borderRadius: 12,
+      padding: 12,
+      background: "#fff",
+      boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
+      minHeight: 320,
+    }}
+  >
+    <h3 style={{ margin: "0 0 10px 0" }}>Danh sách loại phòng</h3>
+    <div style={{ display: "grid", gap: 8 }}>
+      {roomTypes.map((type) => {
+        const active = String(selectedRoomTypeId || "") === String(type.id || "");
+        return (
+          <button
+            key={type.id}
+            type="button"
+            onClick={() => onSelectRoomType(type.id)}
+            style={{
+              textAlign: "left",
+              border: active ? "1px solid #2563eb" : "1px solid #e5e7eb",
+              background: active ? "#eff6ff" : "#fff",
+              borderRadius: 10,
+              padding: 10,
+              cursor: "pointer",
+              display: "grid",
+              gap: 4,
+            }}
+          >
+            <div style={{ fontWeight: 700, color: "#111827" }}>{type.name}</div>
+            <div style={{ fontSize: 13, color: "#4b5563" }}>
+              Giá cơ bản: {formatRoomPrice(type.price || 0, "VND")}
+            </div>
+            <div style={{ fontSize: 13, color: "#4b5563" }}>
+              Số lượng phòng: <strong>{type.totalRooms || 0}</strong>
+            </div>
+          </button>
+        );
+      })}
+      {roomTypes.length === 0 ? (
+        <p style={{ margin: 0, color: "#6b7280" }}>Không có loại phòng phù hợp.</p>
+      ) : null}
+    </div>
+  </section>
+);
+
+const RoomList = ({ rooms, onEditRoom, onDeleteRoom }) => {
+  const getStatusMeta = (status) => {
+    const normalized = String(status || "").toLowerCase();
+    if (normalized === "available") return { label: "Trống", bg: "#ecfdf3", color: "#166534" };
+    if (normalized === "occupied" || normalized === "checked_in") {
+      return { label: "Đang ở", bg: "#fee2e2", color: "#991b1b" };
+    }
+    if (normalized === "maintenance") return { label: "Bảo trì", bg: "#fffbeb", color: "#92400e" };
+    return { label: status || "--", bg: "#f3f4f6", color: "#374151" };
+  };
+
+  return (
+    <section
+      style={{
+        border: "1px solid #e5e7eb",
+        borderRadius: 12,
+        padding: 12,
+        background: "#fff",
+        boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
+        minHeight: 320,
+      }}
+    >
+      <h3 style={{ margin: "0 0 10px 0" }}>Danh sách phòng</h3>
+      <div style={{ display: "grid", gap: 8 }}>
+        {rooms.map((room) => {
+          const meta = getStatusMeta(room.status);
+          return (
+            <div
+              key={room.id}
+              style={{
+                border: "1px solid #e5e7eb",
+                borderRadius: 10,
+                padding: 10,
+                display: "grid",
+                gridTemplateColumns: "1fr auto",
+                gap: 8,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 700 }}>{room.code || "--"}</div>
+                <div style={{ fontSize: 13, color: "#4b5563" }}>Loại: {room.typeName || "--"}</div>
+                <div style={{ fontSize: 13, color: "#4b5563" }}>
+                  Giá: {room.price ? formatRoomPrice(room.price, "VND") : "--"}
+                </div>
+              </div>
+              <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
+                <span
+                  style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    background: meta.bg,
+                    color: meta.color,
+                    borderRadius: 999,
+                    padding: "4px 8px",
+                  }}
+                >
+                  {meta.label}
+                </span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => onEditRoom(room.raw)}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 8,
+                      border: "1px solid #e5e7eb",
+                      background: "#fff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Sửa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteRoom(room.id)}
+                    style={{
+                      padding: "6px 10px",
+                      borderRadius: 8,
+                      border: "1px solid #ef4444",
+                      background: "#fff1f2",
+                      color: "#b91c1c",
+                      cursor: "pointer",
+                    }}
+                  >
+                    Xóa
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {rooms.length === 0 ? (
+          <p style={{ margin: 0, color: "#6b7280" }}>Không có phòng phù hợp.</p>
+        ) : null}
+      </div>
+    </section>
+  );
+};
 
 const MonthRangeSelect = ({ startValue, endValue, onChange }) => {
   const now = new Date();
@@ -219,8 +521,10 @@ const MonthRangeSelect = ({ startValue, endValue, onChange }) => {
   );
 };
 
-const DonutChart = ({ data, size = 120, thickness = 18 }) => {
+const DonutChart = ({ data, size = 120, thickness = 18, legendLimit }) => {
   const total = data.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
+  const legendData =
+    Number.isInteger(legendLimit) && legendLimit > 0 ? data.slice(0, legendLimit) : data;
   const radius = size / 2 - thickness / 2;
   const circumference = 2 * Math.PI * radius;
   let offset = 0;
@@ -256,7 +560,7 @@ const DonutChart = ({ data, size = 120, thickness = 18 }) => {
         </g>
       </svg>
       <div style={{ display: "grid", gap: 6 }}>
-        {data.map((d, idx) => (
+        {legendData.map((d, idx) => (
           <div key={`${d.label}-legend-${idx}`} style={{ display: "flex", gap: 8, fontSize: 13 }}>
             <span
               style={{
@@ -271,6 +575,9 @@ const DonutChart = ({ data, size = 120, thickness = 18 }) => {
             <strong>{d.value}</strong>
           </div>
         ))}
+        {data.length > legendData.length && (
+          <div style={{ fontSize: 12, color: "#6b7280" }}>+{data.length - legendData.length} mục khác</div>
+        )}
       </div>
     </div>
   );
@@ -365,6 +672,7 @@ const BarChart = ({
   scaleTicks = 5,
   valueFormatter = (v) => String(v),
   minWidthPx = 0,
+  legendLimit,
 }) => {
   const max = Math.max(...data.map((d) => Number(d.value) || 0), 1);
   const plotLeft = showScale ? 14 : 2;
@@ -394,6 +702,8 @@ const BarChart = ({
       y: 10 + (i * 80) / (tickCount - 1),
     };
   });
+  const legendData =
+    Number.isInteger(legendLimit) && legendLimit > 0 ? data.slice(0, legendLimit) : data;
   return (
     <div>
       <div style={{ overflowX: minWidthPx > 0 ? "auto" : "visible" }}>
@@ -451,7 +761,7 @@ const BarChart = ({
         </svg>
       </div>
       <div style={{ display: "grid", gap: 6 }}>
-        {data.map((d, idx) => (
+        {legendData.map((d, idx) => (
           <div key={`${d.label}-bar-${idx}`} style={{ display: "flex", gap: 8, fontSize: 13 }}>
             <span
               style={{
@@ -466,6 +776,9 @@ const BarChart = ({
             <strong>{valueFormatter(Number(d.value) || 0)}</strong>
           </div>
         ))}
+        {data.length > legendData.length && (
+          <div style={{ fontSize: 12, color: "#6b7280" }}>+{data.length - legendData.length} mục khác</div>
+        )}
       </div>
     </div>
   );
@@ -478,8 +791,18 @@ const LineChart = ({
   showScale = false,
   scaleTicks = 5,
   showPointLabels = false,
+  legendLimit,
+  leftPaddingPct,
+  rightPaddingPct,
 }) => {
   const max = Math.max(...data.map((d) => Number(d.value) || 0), 1);
+  const plotLeft = Number.isFinite(leftPaddingPct)
+    ? leftPaddingPct
+    : showScale
+      ? 14
+      : 2;
+  const plotRight = Number.isFinite(rightPaddingPct) ? rightPaddingPct : 98;
+  const safePlotWidth = Math.max(plotRight - plotLeft, 1);
   const tickCount = Math.max(Number(scaleTicks) || 5, 2);
   const tickValues = Array.from({ length: tickCount }, (_, i) => {
     const ratio = (tickCount - 1 - i) / (tickCount - 1);
@@ -491,11 +814,13 @@ const LineChart = ({
   });
   const points = data
     .map((d, idx) => {
-      const x = data.length > 1 ? (idx / (data.length - 1)) * 96 + 2 : 50;
+      const x = data.length > 1 ? plotLeft + (idx / (data.length - 1)) * safePlotWidth : (plotLeft + plotRight) / 2;
       const y = 90 - ((Number(d.value) || 0) / max) * 80;
       return `${x},${y}`;
     })
     .join(" ");
+  const legendData =
+    Number.isInteger(legendLimit) && legendLimit > 0 ? data.slice(0, legendLimit) : data;
   return (
     <div>
       <svg viewBox="0 0 100 100" width="100%" height={height}>
@@ -503,19 +828,19 @@ const LineChart = ({
           tickValues.map((t, idx) => (
             <g key={`line-tick-${idx}`}>
               <line
-                x1="2"
+                x1={plotLeft}
                 y1={t.y}
-                x2="98"
+                x2={plotRight}
                 y2={t.y}
                 stroke={idx === tickValues.length - 1 ? "#d1d5db" : "#e5e7eb"}
                 strokeWidth="0.8"
               />
               <text
-                x="1"
+                x={plotLeft - 1}
                 y={t.y - 0.7}
                 fontSize="2.6"
                 fill="#6b7280"
-                textAnchor="start"
+                textAnchor="end"
               >
                 {valueFormatter(t.value)}
               </text>
@@ -528,7 +853,7 @@ const LineChart = ({
           points={points}
         />
         {data.map((d, idx) => {
-          const x = data.length > 1 ? (idx / (data.length - 1)) * 96 + 2 : 50;
+          const x = data.length > 1 ? plotLeft + (idx / (data.length - 1)) * safePlotWidth : (plotLeft + plotRight) / 2;
           const y = 90 - ((Number(d.value) || 0) / max) * 80;
           return (
             <g key={`${d.label}-${idx}`}>
@@ -547,16 +872,402 @@ const LineChart = ({
             </g>
           );
         })}
-        <line x1="2" y1="90" x2="98" y2="90" stroke="#e5e7eb" strokeWidth="1" />
+        <line x1={plotLeft} y1="90" x2={plotRight} y2="90" stroke="#e5e7eb" strokeWidth="1" />
       </svg>
       <div style={{ display: "grid", gap: 6 }}>
-        {data.map((d, idx) => (
+        {legendData.map((d, idx) => (
           <div key={`${d.label}-line-${idx}`} style={{ display: "flex", gap: 8, fontSize: 12 }}>
             <span style={{ flex: 1, color: "#4b5563" }}>{d.label}</span>
             <strong>{valueFormatter(Number(d.value || 0))}</strong>
           </div>
         ))}
+        {data.length > legendData.length && (
+          <div style={{ fontSize: 12, color: "#6b7280" }}>+{data.length - legendData.length} mục khác</div>
+        )}
       </div>
+    </div>
+  );
+};
+
+const RevenueMonthlyHeroChart = ({ data, height = 220, valueFormatter = (v) => String(v) }) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  const max = Math.max(...data.map((d) => Number(d.value) || 0), 1);
+  const min = Math.min(...data.map((d) => Number(d.value) || 0), 0);
+  const range = Math.max(max - min, 1);
+  const left = 7;
+  const right = 96;
+  const top = 12;
+  const bottom = 88;
+  const plotWidth = right - left;
+  const plotHeight = bottom - top;
+  const points = data.map((d, idx) => {
+    const ratioX = data.length > 1 ? idx / (data.length - 1) : 0;
+    const ratioY = (Number(d.value) - min) / range;
+    const x = left + ratioX * plotWidth;
+    const y = bottom - ratioY * plotHeight;
+    return { x, y, label: d.label, value: Number(d.value) || 0 };
+  });
+  const polyline = points.map((p) => `${p.x},${p.y}`).join(" ");
+  const areaPath = `M ${left},${bottom} L ${polyline} L ${right},${bottom} Z`;
+  const yTicks = Array.from({ length: 5 }, (_, i) => {
+    const ratio = i / 4;
+    const value = max - ratio * (max - min);
+    const y = top + ratio * plotHeight;
+    return { value, y };
+  });
+  const xTickIndexes = [0, Math.floor((data.length - 1) * 0.33), Math.floor((data.length - 1) * 0.66), data.length - 1]
+    .filter((v, idx, arr) => arr.indexOf(v) === idx);
+  const lastPoint = points[points.length - 1];
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <svg viewBox="0 0 100 100" width="100%" height={height}>
+        <defs>
+          <linearGradient id="revenueAreaGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#1d4ed8" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#1d4ed8" stopOpacity="0.03" />
+          </linearGradient>
+        </defs>
+        {yTicks.map((t, idx) => (
+          <g key={`hero-y-${idx}`}>
+            <line x1={left} y1={t.y} x2={right} y2={t.y} stroke="#e5e7eb" strokeWidth="0.8" />
+            <text x={left - 1} y={t.y - 0.7} fontSize="2.5" fill="#6b7280" textAnchor="end">
+              {valueFormatter(Math.round(t.value))}
+            </text>
+          </g>
+        ))}
+        <path d={areaPath} fill="url(#revenueAreaGradient)" />
+        <polyline points={polyline} fill="none" stroke="#1d4ed8" strokeWidth="1.8" />
+        {points.map((p, idx) => (
+          <circle key={`hero-point-${idx}`} cx={p.x} cy={p.y} r={idx === points.length - 1 ? "1.8" : "1.2"} fill="#1e3a8a" />
+        ))}
+        {xTickIndexes.map((idx) => {
+          const p = points[idx];
+          if (!p) return null;
+          return (
+            <text key={`hero-x-${idx}`} x={p.x} y="96" fontSize="2.4" fill="#6b7280" textAnchor="middle">
+              {p.label}
+            </text>
+          );
+        })}
+        <line x1={left} y1={bottom} x2={right} y2={bottom} stroke="#d1d5db" strokeWidth="1" />
+      </svg>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+        <span style={{ color: "#6b7280" }}>Cập nhật kỳ gần nhất: ngày {lastPoint?.label || "--"}</span>
+        <strong style={{ color: "#1e3a8a" }}>{valueFormatter(lastPoint?.value || 0)}</strong>
+      </div>
+    </div>
+  );
+};
+
+const RevenueComboChart = ({
+  data,
+  height = 340,
+  barFormatter = (v) => String(v),
+  lineFormatter = (v) => String(v),
+  trendLabel = "Xu hướng (MA)",
+}) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  return (
+    <div style={{ width: "100%", height, minWidth: 0, display: "grid", gap: 8 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <RechartsComposedChart data={data} margin={{ top: 12, right: 16, left: 8, bottom: 8 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6b7280" }} minTickGap={24} />
+          <YAxis
+            yAxisId="left"
+            tickFormatter={formatCompactCurrency}
+            tick={{ fontSize: 11, fill: "#6b7280" }}
+            width={52}
+          />
+          <YAxis
+            yAxisId="right"
+            orientation="right"
+            tickFormatter={formatCompactCurrency}
+            tick={{ fontSize: 11, fill: "#6b7280" }}
+            width={52}
+          />
+          <Tooltip
+            formatter={(value, name) => {
+              if (name === trendLabel) return [lineFormatter(Number(value) || 0), name];
+              return [barFormatter(Number(value) || 0), name];
+            }}
+          />
+          <RechartsBar yAxisId="left" dataKey="revenue" name="Doanh thu" fill="#93c5fd" radius={[4, 4, 0, 0]} />
+          <RechartsLine
+            yAxisId="right"
+            type="monotone"
+            dataKey="trend"
+            name={trendLabel}
+            stroke="#1d4ed8"
+            strokeWidth={2.5}
+            dot={{ r: 2 }}
+            activeDot={{ r: 4 }}
+          />
+        </RechartsComposedChart>
+      </ResponsiveContainer>
+      <div style={{ display: "flex", gap: 14, alignItems: "center", fontSize: 12, color: "#4b5563" }}>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span style={{ width: 10, height: 10, borderRadius: 2, background: "#93c5fd" }} />
+          Doanh thu
+        </span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span style={{ width: 10, height: 2, background: "#1d4ed8" }} />
+          {trendLabel}
+        </span>
+        <span style={{ marginLeft: "auto", fontWeight: 600 }}>{lineFormatter(data[data.length - 1]?.trend || 0)}</span>
+      </div>
+    </div>
+  );
+};
+
+const Revenue30DaysRecharts = ({ data, height = 380 }) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  return (
+    <div style={{ width: "100%", height, minWidth: 0 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <RechartsLineChart
+          data={data}
+          margin={{ top: 12, right: 16, left: 8, bottom: 8 }}
+        >
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis
+            dataKey="label"
+            tick={{ fontSize: 11, fill: "#6b7280" }}
+            minTickGap={24}
+          />
+          <YAxis
+            tickFormatter={formatCompactCurrency}
+            tick={{ fontSize: 11, fill: "#6b7280" }}
+            width={52}
+          />
+          <Tooltip
+            formatter={(value) => [formatRoomPrice(Number(value) || 0, "USD"), "Doanh thu"]}
+            labelFormatter={(label) => `Ngày ${label}`}
+          />
+          <RechartsLine
+            type="monotone"
+            dataKey="value"
+            stroke="#2563eb"
+            strokeWidth={3}
+            dot={{ r: 2 }}
+            activeDot={{ r: 5 }}
+          />
+        </RechartsLineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+};
+
+const RevenueByMonthRecharts = ({ data, height = 280 }) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  return (
+    <div style={{ width: "100%", height, minWidth: 0 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <RechartsComposedChart data={data} margin={{ top: 12, right: 16, left: 8, bottom: 8 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6b7280" }} minTickGap={18} />
+          <YAxis tickFormatter={formatCompactCurrency} tick={{ fontSize: 11, fill: "#6b7280" }} width={52} />
+          <Tooltip formatter={(value) => [formatRoomPrice(Number(value) || 0, "USD"), "Doanh thu"]} />
+          <RechartsBar dataKey="value" fill="#60a5fa" radius={[4, 4, 0, 0]} />
+        </RechartsComposedChart>
+      </ResponsiveContainer>
+    </div>
+  );
+};
+
+const StatsLineRecharts = ({
+  data,
+  height = 340,
+  valueFormatter = (v) => String(v),
+  tooltipLabel = "Giá trị",
+  axisFormatter = formatCompactCurrency,
+}) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  return (
+    <div style={{ width: "100%", height, minWidth: 0 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <RechartsLineChart data={data} margin={{ top: 12, right: 16, left: 8, bottom: 8 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6b7280" }} minTickGap={18} />
+          <YAxis tickFormatter={axisFormatter} tick={{ fontSize: 11, fill: "#6b7280" }} width={52} />
+          <Tooltip formatter={(value) => [valueFormatter(Number(value) || 0), tooltipLabel]} />
+          <RechartsLine type="monotone" dataKey="value" stroke="#2563eb" strokeWidth={2.5} dot={{ r: 2 }} activeDot={{ r: 4 }} />
+        </RechartsLineChart>
+      </ResponsiveContainer>
+    </div>
+  );
+};
+
+const StatsBarRecharts = ({
+  data,
+  height = 340,
+  valueFormatter = (v) => String(v),
+  tooltipLabel = "Giá trị",
+  axisFormatter = formatCompactCurrency,
+}) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  return (
+    <div style={{ width: "100%", height, minWidth: 0 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <RechartsBarChart data={data} margin={{ top: 12, right: 16, left: 8, bottom: 8 }}>
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6b7280" }} minTickGap={18} />
+          <YAxis tickFormatter={axisFormatter} tick={{ fontSize: 11, fill: "#6b7280" }} width={52} />
+          <Tooltip formatter={(value) => [valueFormatter(Number(value) || 0), tooltipLabel]} />
+          <RechartsBar dataKey="value" radius={[4, 4, 0, 0]}>
+            {data.map((d, idx) => (
+              <RechartsCell key={`stats-bar-cell-${idx}`} fill={d.color || chartColors[idx % chartColors.length]} />
+            ))}
+          </RechartsBar>
+        </RechartsBarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+};
+
+const StatsHorizontalBarRecharts = ({
+  data,
+  height = 340,
+  valueFormatter = (v) => String(v),
+  tooltipLabel = "Giá trị",
+  axisFormatter = formatCompactCurrency,
+}) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  const adaptiveHeight = Math.max(260, Math.min(height, data.length * 42 + 90));
+  return (
+    <div style={{ width: "100%", height: adaptiveHeight, minWidth: 0 }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <RechartsBarChart
+          data={data}
+          layout="vertical"
+          margin={{ top: 12, right: 16, left: 16, bottom: 8 }}
+        >
+          <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
+          <XAxis type="number" tickFormatter={axisFormatter} tick={{ fontSize: 11, fill: "#6b7280" }} />
+          <YAxis type="category" dataKey="label" width={140} tick={{ fontSize: 11, fill: "#6b7280" }} />
+          <Tooltip formatter={(value) => [valueFormatter(Number(value) || 0), tooltipLabel]} />
+          <RechartsBar dataKey="value" radius={[0, 4, 4, 0]}>
+            {data.map((d, idx) => (
+              <RechartsCell key={`stats-hbar-cell-${idx}`} fill={d.color || chartColors[idx % chartColors.length]} />
+            ))}
+          </RechartsBar>
+        </RechartsBarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+};
+
+const StatsDonutRecharts = ({ data, height = 320, valueFormatter = (v) => String(v) }) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+  return (
+    <div style={{ width: "100%", minWidth: 0, display: "grid", gap: 10 }}>
+      <div style={{ width: "100%", height }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <RechartsPieChart>
+            <Tooltip formatter={(value, name) => [valueFormatter(Number(value) || 0), String(name || "")]} />
+            <RechartsPie data={data} dataKey="value" nameKey="label" innerRadius="58%" outerRadius="82%">
+              {data.map((d, idx) => (
+                <RechartsCell key={`stats-donut-cell-${idx}`} fill={d.color || chartColors[idx % chartColors.length]} />
+              ))}
+            </RechartsPie>
+          </RechartsPieChart>
+        </ResponsiveContainer>
+      </div>
+      <div style={{ display: "grid", gap: 6 }}>
+        {data.slice(0, 8).map((d, idx) => (
+          <div key={`stats-donut-legend-${idx}`} style={{ display: "flex", gap: 8, fontSize: 12 }}>
+            <span style={{ width: 10, height: 10, borderRadius: 999, background: d.color || chartColors[idx % chartColors.length], marginTop: 3 }} />
+            <span style={{ flex: 1, color: "#4b5563" }}>{d.label}</span>
+            <strong>{valueFormatter(Number(d.value) || 0)}</strong>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+const AddonUsagePieRecharts = ({ data, height = 340 }) => {
+  if (!Array.isArray(data) || data.length === 0) {
+    return <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>;
+  }
+
+  const topItem = data[0];
+  const legendItems = data.slice(0, 8);
+
+  return (
+    <div style={{ width: "100%", minWidth: 0, display: "grid", gap: 10 }}>
+      <div style={{ width: "100%", height }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <RechartsPieChart>
+            <Tooltip
+              formatter={(value, name, payload) => [
+                `${Number(value).toFixed(1)}%`,
+                `${String(name || "")}${payload?.payload?.usageCount ? ` • ${payload.payload.usageCount} lượt` : ""}`,
+              ]}
+            />
+            <RechartsPie
+              data={data}
+              dataKey="value"
+              nameKey="label"
+              innerRadius="58%"
+              outerRadius="82%"
+              paddingAngle={2}
+              stroke="#fff"
+              strokeWidth={1}
+            >
+              {data.map((item, idx) => (
+                <RechartsCell
+                  key={`addon-pie-cell-${item.label}-${idx}`}
+                  fill={item.color || chartColors[idx % chartColors.length]}
+                  stroke="#ffffff"
+                  strokeWidth={1}
+                />
+              ))}
+            </RechartsPie>
+          </RechartsPieChart>
+        </ResponsiveContainer>
+      </div>
+
+      <div style={{ display: "grid", gap: 6 }}>
+        {legendItems.map((item, idx) => (
+          <div key={`addon-pie-legend-${item.label}-${idx}`} style={{ display: "flex", gap: 8, fontSize: 12 }}>
+            <span
+              style={{
+                width: 10,
+                height: 10,
+                borderRadius: 999,
+                background: item.color || chartColors[idx % chartColors.length],
+                marginTop: 3,
+              }}
+            />
+            <span style={{ flex: 1, color: "#4b5563" }}>{item.aiLabel || item.label}</span>
+            <strong>{Number(item.value).toFixed(1)}%</strong>
+          </div>
+        ))}
+      </div>
+
+      {topItem ? (
+        <div style={{ fontSize: 12, color: "#4b5563" }}>
+          Top dịch vụ: <strong style={{ color: "#111827" }}>{topItem.aiLabel || topItem.label}</strong> (
+          <strong style={{ color: "#111827" }}>{Number(topItem.value).toFixed(1)}%</strong>)
+        </div>
+      ) : null}
     </div>
   );
 };
@@ -567,11 +1278,34 @@ const toMonthKey = (value) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 };
 
+const formatCompactCurrency = (value) => {
+  const num = Number(value) || 0;
+  const abs = Math.abs(num);
+  if (abs >= 1_000_000_000) return `${(num / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(num / 1_000).toFixed(1)}K`;
+  return `${Math.round(num)}`;
+};
+
+const formatAmenityTypeVi = (type) => {
+  const normalized = String(type || "").toLowerCase().trim();
+  if (!normalized) return "--";
+  if (normalized === "free") return "Miễn phí";
+  if (normalized === "paid" || normalized === "extra") return "Có phí";
+  if (normalized === "room") return "Tiện ích phòng";
+  if (normalized === "service") return "Dịch vụ";
+  return type;
+};
+
+const normalizeServiceKey = (value) =>
+  String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
 const AdminDashboard = () => {
-  const [bookings, setBookings] = useState([]);
-  const [bookingsLoading, setBookingsLoading] = useState(false);
-  const [bookingError, setBookingError] = useState(null);
-  const [showAllBookings, setShowAllBookings] = useState(false);
+  const [bookings] = useState([]);
   const [viewMode, setViewMode] = useState("Chỉnh sửa");
   const [tab, setTab] = useState(EDIT_TABS[0]);
   const [users, setUsers] = useState([]);
@@ -595,6 +1329,9 @@ const AdminDashboard = () => {
   const [amenityStats, setAmenityStats] = useState([]);
   const [amenityStatsLoading, setAmenityStatsLoading] = useState(false);
   const [amenityStatsError, setAmenityStatsError] = useState(null);
+  const [addonCatalog, setAddonCatalog] = useState([]);
+  const [addonCatalogLoading, setAddonCatalogLoading] = useState(false);
+  const [addonCatalogError, setAddonCatalogError] = useState(null);
   const [amenitySort, setAmenitySort] = useState("booking"); // booking | name
   const [customerStats, setCustomerStats] = useState([]);
   const [customerStatsLoading, setCustomerStatsLoading] = useState(false);
@@ -623,18 +1360,32 @@ const AdminDashboard = () => {
   });
   const [statsGrain, setStatsGrain] = useState("month");
   const [statsYear, setStatsYear] = useState(new Date().getFullYear());
+  const [revenueLineDays, setRevenueLineDays] = useState(30);
+  const [revenueLineYear, setRevenueLineYear] = useState(new Date().getFullYear());
+  const [revenueMonthlyWindow, setRevenueMonthlyWindow] = useState(12);
+  const [revenueMonthlyYear, setRevenueMonthlyYear] = useState(new Date().getFullYear());
+  const [revenueComboDays, setRevenueComboDays] = useState(30);
+  const [revenueComboYear, setRevenueComboYear] = useState(new Date().getFullYear());
+  const [revenueComboTrendWindow, setRevenueComboTrendWindow] = useState(7);
+  const [bookingTrendPoints, setBookingTrendPoints] = useState(12);
+  const [bookingRoomTypeTopN, setBookingRoomTypeTopN] = useState(8);
+  const [bookingDensityPoints, setBookingDensityPoints] = useState(16);
+  const [cancellationTrendPoints, setCancellationTrendPoints] = useState(12);
+  const [cancellationTopN, setCancellationTopN] = useState(8);
   const [chartStats, setChartStats] = useState({
     revenue_over_time: [],
+    revenue_daily: [],
     bookings_over_time_by_room_type: [],
     addon_usage: [],
     cancellations_over_time: [],
-    customer_behavior: [],
-    notes: [],
     first_booking_year: new Date().getFullYear(),
     current_year: new Date().getFullYear(),
   });
   const [chartStatsLoading, setChartStatsLoading] = useState(false);
   const [chartStatsError, setChartStatsError] = useState(null);
+  const [revenueYearCache, setRevenueYearCache] = useState({});
+  const [revenueYearLoading, setRevenueYearLoading] = useState({});
+  const [revenueYearError, setRevenueYearError] = useState({});
   const filteredUsers = useMemo(() => {
     if (userRoleFilter === "all") return users;
     return users.filter((u) => (u.role || "customer") === userRoleFilter);
@@ -657,7 +1408,19 @@ const AdminDashboard = () => {
   const [selectedItemId, setSelectedItemId] = useState(null);
   const [savingItem, setSavingItem] = useState(false);
   const [deleteItemBusy, setDeleteItemBusy] = useState(false);
+  const [selectedRoomTypeFilterId, setSelectedRoomTypeFilterId] = useState(null);
   const { amenities: dbAmenities } = useAmenities();
+  const loadedScopeRef = useRef({
+    users: false,
+    rooms: false,
+    roomItems: false,
+    roomStats: false,
+    amenityStats: false,
+    addonCatalog: false,
+    customerStats: false,
+    seasonalPricing: false,
+    chartStatsKeys: new Set(),
+  });
   const featureChoices = useMemo(
     () => [
       "city view",
@@ -679,34 +1442,73 @@ const AdminDashboard = () => {
   );
 
   const isEditing = useMemo(() => !!selectedId, [selectedId]);
+  const roomCountByType = useMemo(() => {
+    const map = {};
+    (roomItems || []).forEach((ri) => {
+      const typeId = ri.room_type_id || ri.room_type?.room_type_id || ri.room_type?.id;
+      if (typeId === undefined || typeId === null) return;
+      const key = String(typeId);
+      map[key] = (map[key] || 0) + 1;
+    });
+    return map;
+  }, [roomItems]);
+  const roomTypeListData = useMemo(() => {
+    return (rooms || [])
+      .map((rt) => {
+        const id = rt.room_type_id || rt.id;
+        return {
+          id,
+          name: rt.name || `Loại phòng #${id}`,
+          price: Number(rt.base_price || 0),
+          totalRooms: roomCountByType[String(id)] || 0,
+        };
+      });
+  }, [rooms, roomCountByType]);
+  const roomListData = useMemo(() => {
+    return (roomItems || [])
+      .filter((ri) => {
+        const typeId = ri.room_type_id || ri.room_type?.room_type_id || ri.room_type?.id;
+        if (selectedRoomTypeFilterId && String(typeId || "") !== String(selectedRoomTypeFilterId)) {
+          return false;
+        }
+        return true;
+      })
+      .map((ri) => {
+        const typeId = ri.room_type_id || ri.room_type?.room_type_id || ri.room_type?.id;
+        const roomType = (rooms || []).find(
+          (rt) => String(rt.room_type_id || rt.id) === String(typeId || "")
+        );
+        return {
+          id: ri.room_id || ri.id,
+          code: ri.room_number || `P${ri.room_id || ri.id || ""}`,
+          typeName: roomType?.name || ri.room_type?.name || "--",
+          status: ri.status || "available",
+          price: roomType?.base_price || null,
+          raw: ri,
+        };
+      });
+  }, [roomItems, rooms, selectedRoomTypeFilterId]);
 
-  const fetchBookings = async () => {
-    setBookingsLoading(true);
-    const res = await getBookings();
-    if (res.success) {
-      const data = Array.isArray(res.data) ? res.data : res.data.results || [];
-      setBookings(data);
-      setBookingError(null);
-    } else {
-      setBookingError(res.error);
-    }
-    setBookingsLoading(false);
-  };
-
-  const fetchUsers = async () => {
+  const fetchUsers = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.users) return true;
     setUsersLoading(true);
     const res = await listUsers();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : res.data.results || [];
       setUsers(data);
       setUserError(null);
+      loadedScopeRef.current.users = true;
     } else {
       setUserError(res.error);
     }
     setUsersLoading(false);
+    return res.success;
   };
 
-  const fetchRooms = async () => {
+  const fetchRooms = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.rooms) return true;
     setLoading(true);
     const res = await getRooms();
     if (res.success) {
@@ -715,95 +1517,167 @@ const AdminDashboard = () => {
         : res.data.results || [];
       setRooms(data);
       setError(null);
+      loadedScopeRef.current.rooms = true;
     } else {
       setError(res.error);
     }
     setLoading(false);
+    return res.success;
   };
 
-  const fetchRoomItems = async () => {
+  const fetchRoomItems = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.roomItems) return true;
     setRoomItemsLoading(true);
     const res = await listRoomItems();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : res.data.results || [];
       setRoomItems(data);
+      loadedScopeRef.current.roomItems = true;
     } else {
       setError(res.error);
     }
     setRoomItemsLoading(false);
+    return res.success;
   };
 
-  const fetchRoomStats = async () => {
+  const fetchRoomStats = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.roomStats) return true;
     setRoomStatsLoading(true);
     const res = await getRoomStats();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : [];
       setRoomStats(data);
       setRoomStatsError(null);
+      loadedScopeRef.current.roomStats = true;
     } else {
       setRoomStatsError(res.error);
     }
     setRoomStatsLoading(false);
+    return res.success;
   };
 
-  const fetchAmenityStats = async () => {
+  const fetchAmenityStats = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.amenityStats) return true;
     setAmenityStatsLoading(true);
     const res = await getAmenityStats();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : [];
       setAmenityStats(data);
       setAmenityStatsError(null);
+      loadedScopeRef.current.amenityStats = true;
     } else {
       setAmenityStatsError(res.error);
     }
     setAmenityStatsLoading(false);
+    return res.success;
   };
 
-  const fetchCustomerStats = async () => {
+  const fetchAddonCatalog = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.addonCatalog) return true;
+    setAddonCatalogLoading(true);
+    const res = await listAddons();
+    if (res.success) {
+      const data = Array.isArray(res.data) ? res.data : res.data?.results || [];
+      setAddonCatalog(data);
+      setAddonCatalogError(null);
+      loadedScopeRef.current.addonCatalog = true;
+    } else {
+      setAddonCatalogError(res.error);
+    }
+    setAddonCatalogLoading(false);
+    return res.success;
+  };
+
+  const fetchCustomerStats = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.customerStats) return true;
     setCustomerStatsLoading(true);
     const res = await getBookingCustomerStats();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : [];
       setCustomerStats(data);
       setCustomerStatsError(null);
+      loadedScopeRef.current.customerStats = true;
     } else {
       setCustomerStatsError(res.error);
     }
     setCustomerStatsLoading(false);
+    return res.success;
   };
 
-  const fetchSeasonalPricing = async () => {
+  const fetchSeasonalPricing = async (opts = {}) => {
+    const force = opts?.force === true;
+    if (!force && loadedScopeRef.current.seasonalPricing) return true;
     setSeasonalLoading(true);
     try {
       const response = await apiClient.get("/seasonal-pricing/");
       const data = Array.isArray(response.data) ? response.data : response.data.results || [];
       setSeasonalPricing(data);
       setSeasonalError(null);
+      loadedScopeRef.current.seasonalPricing = true;
+      return true;
     } catch (err) {
       setSeasonalError(err.response?.data || err.message);
+      return false;
+    } finally {
+      setSeasonalLoading(false);
     }
-    setSeasonalLoading(false);
   };
 
-  const fetchChartStats = async (grain = statsGrain, year = statsYear) => {
+  const fetchChartStats = async (grain = statsGrain, year = statsYear, force = false) => {
+    const chartKey = `${grain}-${year}`;
+    if (!force && loadedScopeRef.current.chartStatsKeys.has(chartKey)) return true;
     setChartStatsLoading(true);
     try {
       const response = await apiClient.get(`/admin-reports/charts/?grain=${grain}&year=${year}`);
       setChartStats({
         revenue_over_time: response.data?.revenue_over_time || [],
+        revenue_daily: response.data?.revenue_daily || [],
         bookings_over_time_by_room_type: response.data?.bookings_over_time_by_room_type || [],
         addon_usage: response.data?.addon_usage || [],
         cancellations_over_time: response.data?.cancellations_over_time || [],
-        customer_behavior: response.data?.customer_behavior || [],
-        notes: response.data?.notes || [],
         first_booking_year: Number(response.data?.first_booking_year) || new Date().getFullYear(),
         current_year: Number(response.data?.current_year) || new Date().getFullYear(),
       });
       setChartStatsError(null);
+      loadedScopeRef.current.chartStatsKeys.add(chartKey);
+      return true;
     } catch (err) {
       setChartStatsError(err.response?.data || err.message);
+      return false;
+    } finally {
+      setChartStatsLoading(false);
     }
-    setChartStatsLoading(false);
+  };
+
+  const fetchRevenueYearStats = async (year, opts = {}) => {
+    const targetYear = Number(year);
+    if (!targetYear) return false;
+    const key = String(targetYear);
+    const force = opts?.force === true;
+    if (!force && revenueYearCache[key]) return true;
+    setRevenueYearLoading((prev) => ({ ...prev, [key]: true }));
+    try {
+      const response = await apiClient.get(`/admin-reports/charts/?grain=month&year=${targetYear}`);
+      setRevenueYearCache((prev) => ({
+        ...prev,
+        [key]: {
+          revenue_over_time: response.data?.revenue_over_time || [],
+          revenue_daily: response.data?.revenue_daily || [],
+        },
+      }));
+      setRevenueYearError((prev) => ({ ...prev, [key]: null }));
+      return true;
+    } catch (err) {
+      setRevenueYearError((prev) => ({ ...prev, [key]: err.response?.data || err.message }));
+      return false;
+    } finally {
+      setRevenueYearLoading((prev) => ({ ...prev, [key]: false }));
+    }
   };
 
   const handleSeasonalSubmit = async (e) => {
@@ -830,7 +1704,7 @@ const AdminDashboard = () => {
         note: "",
         is_active: true,
       });
-      fetchSeasonalPricing();
+      fetchSeasonalPricing({ force: true });
     } catch (err) {
       setSeasonalError(err.response?.data || err.message);
     }
@@ -839,7 +1713,7 @@ const AdminDashboard = () => {
   const handleSeasonalDelete = async (id) => {
     try {
       await apiClient.delete(`/seasonal-pricing/${id}/`);
-      fetchSeasonalPricing();
+      fetchSeasonalPricing({ force: true });
     } catch (err) {
       setSeasonalError(err.response?.data || err.message);
     }
@@ -854,18 +1728,37 @@ const AdminDashboard = () => {
   useEffect(() => {
     setTab(viewMode === "Chỉnh sửa" ? EDIT_TABS[0] : STATS_TABS[0]);
   }, [viewMode]);
+  useEffect(() => {
+    if (viewMode === "Chỉnh sửa" && !EDIT_TABS.includes(tab)) {
+      setTab(EDIT_TABS[0]);
+    }
+  }, [viewMode, tab]);
 
   useEffect(() => {
-    fetchBookings();
-    fetchRooms();
-    fetchRoomItems();
-    fetchRoomStats();
-    fetchAmenityStats();
-    fetchCustomerStats();
-    fetchUsers();
-    fetchSeasonalPricing();
-    fetchChartStats("month", new Date().getFullYear());
-  }, []);
+    const loadDataByCurrentTab = async () => {
+      if (viewMode === "Chỉnh sửa") {
+        if (tab === "Phòng & Giá") {
+          await Promise.all([fetchRooms(), fetchRoomItems(), fetchSeasonalPricing()]);
+          return;
+        }
+        if (tab === "Dịch vụ") {
+          await Promise.all([fetchAmenityStats(), fetchAddonCatalog()]);
+          return;
+        }
+        if (tab === "Hệ thống & Users") {
+          await fetchUsers();
+          return;
+        }
+      }
+
+      if (viewMode === "Thống kê") {
+        // Metrics header in Thống kê uses roomItems for occupancy.
+        await fetchRoomItems();
+      }
+    };
+
+    loadDataByCurrentTab();
+  }, [viewMode, tab]);
 
   useEffect(() => {
     if (viewMode !== "Thống kê") return;
@@ -896,6 +1789,85 @@ const AdminDashboard = () => {
     // default: booking count desc
     return arr.sort((a, b) => Number(b.booking_count || 0) - Number(a.booking_count || 0));
   }, [amenityStats, amenitySort]);
+
+  const unifiedServiceRows = useMemo(() => {
+    const usageCountMap = new Map();
+    (amenityStats || []).forEach((item) => {
+      const name = item?.name || item?.code || "";
+      const bookingCount = Number(item?.booking_count || 0);
+      if (!name) return;
+      const keys = new Set([normalizeServiceKey(name), normalizeServiceKey(translateAmenityLabel(name))]);
+      keys.forEach((key) => {
+        if (!key) return;
+        usageCountMap.set(key, Math.max(Number(usageCountMap.get(key) || 0), bookingCount));
+      });
+    });
+
+    const byName = new Map();
+    const mergeRow = (name, payload = {}) => {
+      const normalizedName = String(name || "").trim();
+      if (!normalizedName) return;
+      const key = normalizeServiceKey(normalizedName);
+      if (!key) return;
+      const prev = byName.get(key) || {
+        key,
+        name: normalizedName,
+        type: payload.type || "service",
+        fromAmenity: false,
+        fromAddon: false,
+        isActive: true,
+        price: null,
+        currency: "VND",
+      };
+      byName.set(key, {
+        ...prev,
+        ...payload,
+        name: prev.name || normalizedName,
+        fromAmenity: prev.fromAmenity || payload.fromAmenity === true,
+        fromAddon: prev.fromAddon || payload.fromAddon === true,
+        isActive: payload.isActive === undefined ? prev.isActive : payload.isActive,
+      });
+    };
+
+    (dbAmenities || []).forEach((amenity) => {
+      mergeRow(amenity?.name, {
+        type: amenity?.type || "service",
+        fromAmenity: true,
+      });
+    });
+
+    (addonCatalog || []).forEach((addon) => {
+      const addonPrice = Number(addon?.price);
+      mergeRow(addon?.name, {
+        type: addon?.type || "service",
+        fromAddon: true,
+        isActive: addon?.is_active !== false,
+        price: Number.isFinite(addonPrice) ? addonPrice : null,
+        currency: addon?.currency || "VND",
+      });
+    });
+
+    const rows = Array.from(byName.values()).map((row) => {
+      const translatedName = translateAmenityLabel(row.name || "");
+      const bookingCount = Math.max(
+        Number(usageCountMap.get(normalizeServiceKey(row.name)) || 0),
+        Number(usageCountMap.get(normalizeServiceKey(translatedName)) || 0)
+      );
+      return {
+        ...row,
+        booking_count: bookingCount,
+      };
+    });
+
+    if (amenitySort === "name") {
+      return rows.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    }
+    return rows.sort(
+      (a, b) =>
+        Number(b.booking_count || 0) - Number(a.booking_count || 0) ||
+        Number(b.price || 0) - Number(a.price || 0)
+    );
+  }, [amenityStats, dbAmenities, addonCatalog, amenitySort]);
 
   const sortedCustomerStats = useMemo(() => {
     const arr = Array.isArray(customerStats) ? [...customerStats] : [];
@@ -965,7 +1937,7 @@ const AdminDashboard = () => {
     }
 
     if (res.success) {
-      await fetchRooms();
+      await fetchRooms({ force: true });
       handleReset();
     } else {
       setError(res.error?.message || res.error?.detail || "Lưu thất bại");
@@ -977,7 +1949,7 @@ const AdminDashboard = () => {
     setDeleteBusy(true);
     const res = await deleteRoom(id);
     if (res.success) {
-      await fetchRooms();
+      await fetchRooms({ force: true });
       if (selectedId === id) handleReset();
     } else {
       setError(res.error?.message || res.error?.detail || "Xóa thất bại");
@@ -1011,6 +1983,15 @@ const AdminDashboard = () => {
       image: "",
     });
   };
+  const openAddRoomTypePanel = () => {
+    handleReset();
+  };
+  const openAddRoomPanel = () => {
+    resetItem();
+    if (selectedRoomTypeFilterId) {
+      setItemForm((prev) => ({ ...prev, room_type_id: String(selectedRoomTypeFilterId) }));
+    }
+  };
 
   const submitItem = async (e) => {
     e.preventDefault();
@@ -1032,7 +2013,7 @@ const AdminDashboard = () => {
       res = await createRoomItem(payload);
     }
     if (res.success) {
-      await fetchRoomItems();
+      await fetchRoomItems({ force: true });
       resetItem();
     } else {
       setError(res.error?.message || res.error?.detail || "Lưu thất bại");
@@ -1044,7 +2025,7 @@ const AdminDashboard = () => {
     setDeleteItemBusy(true);
     const res = await deleteRoomItem(id);
     if (res.success) {
-      await fetchRoomItems();
+      await fetchRoomItems({ force: true });
       if (selectedItemId === id) resetItem();
     } else {
       setError(res.error?.message || res.error?.detail || "Xóa thất bại");
@@ -1052,20 +2033,10 @@ const AdminDashboard = () => {
     setDeleteItemBusy(false);
   };
 
-  const updateBookingStatus = async (bookingId, status) => {
-    const res = await updateBooking(bookingId, { status });
-    if (res.success) {
-      await fetchBookings();
-      await fetchRoomItems(); // sync availability
-    } else {
-      alert(res.error?.message || res.error?.detail || "Cập nhật đặt phòng thất bại");
-    }
-  };
-
   const updateUserRole = async (id, role) => {
     const res = await updateUserProfile(id, { role });
     if (res.success) {
-      await fetchUsers();
+      await fetchUsers({ force: true });
     } else {
       alert(res.error?.message || res.error?.detail || "Cập nhật người dùng thất bại");
     }
@@ -1075,20 +2046,12 @@ const AdminDashboard = () => {
     if (!confirm("Xóa user này?")) return;
     const res = await deleteUserProfile(id);
     if (res.success) {
-      await fetchUsers();
+      await fetchUsers({ force: true });
     } else {
       alert(res.error?.message || res.error?.detail || "Xóa user thất bại");
     }
   };
 
-  const sortedBookings = useMemo(() => {
-    const arr = Array.isArray(bookings) ? [...bookings] : [];
-    return arr.sort((a, b) => {
-      const ida = Number(a.booking_id || a.id || 0);
-      const idb = Number(b.booking_id || b.id || 0);
-      return idb - ida; // newest first
-    });
-  }, [bookings]);
   const availableStatsYears = useMemo(() => {
     const years = [];
     const nowYear = new Date().getFullYear();
@@ -1107,10 +2070,28 @@ const AdminDashboard = () => {
     }
   }, [availableStatsYears, statsYear]);
 
-  const displayBookings = useMemo(() => {
-    if (showAllBookings) return sortedBookings;
-    return sortedBookings.slice(0, 5);
-  }, [sortedBookings, showAllBookings]);
+  useEffect(() => {
+    if (!availableStatsYears.length) return;
+    const fallbackYear = availableStatsYears[0];
+    if (!availableStatsYears.includes(Number(revenueLineYear))) {
+      setRevenueLineYear(fallbackYear);
+    }
+    if (!availableStatsYears.includes(Number(revenueMonthlyYear))) {
+      setRevenueMonthlyYear(fallbackYear);
+    }
+    if (!availableStatsYears.includes(Number(revenueComboYear))) {
+      setRevenueComboYear(fallbackYear);
+    }
+  }, [availableStatsYears, revenueLineYear, revenueMonthlyYear, revenueComboYear]);
+
+  useEffect(() => {
+    if (viewMode !== "Thống kê" || tab !== "Doanh thu theo thời gian") return;
+    const uniqueYears = Array.from(
+      new Set([revenueLineYear, revenueMonthlyYear, revenueComboYear].map((y) => Number(y)).filter(Boolean))
+    );
+    if (uniqueYears.length === 0) return;
+    Promise.all(uniqueYears.map((y) => fetchRevenueYearStats(y)));
+  }, [viewMode, tab, revenueLineYear, revenueMonthlyYear, revenueComboYear]);
 
   const rangeStartDate = useMemo(() => {
     if (!monthRange.start) return null;
@@ -1143,18 +2124,6 @@ const AdminDashboard = () => {
       return dt >= start && dt < end;
     });
   };
-
-  const totalRevenue = useMemo(() => {
-    return bookings
-      .filter((b) => b.status === "confirmed" || b.status === "checked_in" || b.status === "completed")
-      .reduce((sum, b) => sum + (Number(b.total_price) || 0), 0);
-  }, [bookings]);
-
-  const totalPending = useMemo(() => {
-    return bookings
-      .filter((b) => b.status === "pending")
-      .reduce((sum, b) => sum + (Number(b.total_price) || 0), 0);
-  }, [bookings]);
 
   const bookingStatusSummaryData = useMemo(() => {
     const statusConfig = [
@@ -1200,24 +2169,26 @@ const AdminDashboard = () => {
     }));
   }, [roomItems]);
 
-  const monthlyRevenueData = useMemo(() => {
-    const map = new Map();
+  const currentMonthRevenueData = useMemo(() => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = now.getMonth();
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const dailyMap = new Map(Array.from({ length: daysInMonth }, (_, i) => [i + 1, 0]));
     const validStatuses = new Set(["confirmed", "checked_in", "completed"]);
-    const scoped = filterBookingsByRange(
-      bookings,
-      (b) => b.check_in_date || b.created_at || b.createdAt || b.created || ""
-    );
-    scoped.forEach((b) => {
+    bookings.forEach((b) => {
       if (!validStatuses.has(b.status)) return;
-      const dateStr = b.check_in_date || b.created_at || b.createdAt || b.created || "";
-      const key = toMonthKey(dateStr);
-      if (!key) return;
-      map.set(key, (map.get(key) || 0) + (Number(b.total_price) || 0));
+      const dt = parseDate(b.check_in_date || b.created_at || b.createdAt || b.created || "");
+      if (!dt) return;
+      if (dt.getFullYear() !== y || dt.getMonth() !== m) return;
+      const day = dt.getDate();
+      dailyMap.set(day, (dailyMap.get(day) || 0) + (Number(b.total_price) || 0));
     });
-    return Array.from(map.entries())
-      .sort((a, b) => a[0].localeCompare(b[0]))
-      .map(([label, value]) => ({ label, value }));
-  }, [bookings, rangeStartDate, rangeEndDate]);
+    return Array.from(dailyMap.entries()).map(([day, value]) => ({
+      label: String(day),
+      value,
+    }));
+  }, [bookings]);
 
   const monthlyBookingCountData = useMemo(() => {
     const map = new Map();
@@ -1393,21 +2364,35 @@ const AdminDashboard = () => {
       .sort((a, b) => b.value - a.value);
   }, [chartStats]);
 
-  const addonUsageChartData = useMemo(() => {
+  const addonUsagePieData = useMemo(() => {
     const source = Array.isArray(chartStats.addon_usage) ? chartStats.addon_usage : [];
-    return source.slice(0, 12).map((item, idx) => ({
-      label: `${item.addon || "Dịch vụ"} (${Number(item.usage_count) || 0} lượt)`,
-      value: Number(item.usage_rate) || 0,
-      color: chartColors[idx % chartColors.length],
+    if (!source.length) return [];
+
+    const sorted = source
+      .map((item, idx) => ({
+        label: item.addon || "Dịch vụ",
+        value: Number(item.usage_rate) || 0,
+        usageCount: Number(item.usage_count) || 0,
+        color: chartColors[idx % chartColors.length],
+      }))
+      .sort((a, b) => b.value - a.value);
+
+    const topItems = sorted.slice(0, 5).map((item, idx) => ({
+      ...item,
+      aiLabel: idx === 0 ? `${item.label} - phổ biến với khách tương tự` : item.label,
     }));
-  }, [chartStats]);
-  const addonUsageCountData = useMemo(() => {
-    const source = Array.isArray(chartStats.addon_usage) ? chartStats.addon_usage : [];
-    return source.slice(0, 12).map((item, idx) => ({
-      label: item.addon || "Dịch vụ",
-      value: Number(item.usage_count) || 0,
-      color: chartColors[idx % chartColors.length],
-    }));
+    const others = sorted.slice(5);
+    if (others.length > 0) {
+      topItems.push({
+        label: "Others",
+        value: Number(others.reduce((sum, item) => sum + item.value, 0).toFixed(1)),
+        usageCount: others.reduce((sum, item) => sum + item.usageCount, 0),
+        color: "#cbd5e1",
+        aiLabel: "Others",
+      });
+    }
+
+    return topItems;
   }, [chartStats]);
   const addonUsageSummary = useMemo(() => {
     const source = Array.isArray(chartStats.addon_usage) ? chartStats.addon_usage : [];
@@ -1437,14 +2422,155 @@ const AdminDashboard = () => {
     }));
   }, [chartStats]);
 
-  const behaviorChartData = useMemo(() => {
-    const source = Array.isArray(chartStats.customer_behavior) ? chartStats.customer_behavior : [];
+  const revenueSummary = useMemo(() => {
+    if (revenueTimeChartData.length === 0) {
+      return {
+        total: 0,
+        avg: 0,
+        bestPeriod: "--",
+        bestValue: 0,
+        growthPercent: 0,
+        hasGrowthBase: false,
+      };
+    }
+    const total = revenueTimeChartData.reduce((sum, d) => sum + (Number(d.value) || 0), 0);
+    const avg = total / revenueTimeChartData.length;
+    const best = revenueTimeChartData.reduce(
+      (acc, d) => ((Number(d.value) || 0) > (Number(acc.value) || 0) ? d : acc),
+      revenueTimeChartData[0]
+    );
+    const current = Number(revenueTimeChartData[revenueTimeChartData.length - 1]?.value) || 0;
+    const previous =
+      revenueTimeChartData.length > 1
+        ? Number(revenueTimeChartData[revenueTimeChartData.length - 2]?.value) || 0
+        : 0;
+    const hasGrowthBase = previous > 0;
+    const growthPercent = hasGrowthBase ? ((current - previous) / previous) * 100 : 0;
+    return {
+      total,
+      avg,
+      bestPeriod: best?.label || "--",
+      bestValue: Number(best?.value) || 0,
+      growthPercent,
+      hasGrowthBase,
+    };
+  }, [revenueTimeChartData]);
+  const revenueTimelineData = useMemo(
+    () =>
+      (revenueTimeChartData || []).map((item) => ({
+        label: item.label || "--",
+        value: Number(item.value) || 0,
+      })),
+    [revenueTimeChartData]
+  );
+  const revenueLineYearKey = String(revenueLineYear);
+  const revenueMonthlyYearKey = String(revenueMonthlyYear);
+  const revenueComboYearKey = String(revenueComboYear);
+  const revenueLineYearStats = revenueYearCache[revenueLineYearKey] || null;
+  const revenueMonthlyYearStats = revenueYearCache[revenueMonthlyYearKey] || null;
+  const revenueComboYearStats = revenueYearCache[revenueComboYearKey] || null;
+  const revenueLineLoading = Boolean(revenueYearLoading[revenueLineYearKey]);
+  const revenueMonthlyLoading = Boolean(revenueYearLoading[revenueMonthlyYearKey]);
+  const revenueComboLoading = Boolean(revenueYearLoading[revenueComboYearKey]);
+  const revenueLineError = revenueYearError[revenueLineYearKey];
+  const revenueMonthlyError = revenueYearError[revenueMonthlyYearKey];
+  const revenueComboError = revenueYearError[revenueComboYearKey];
+  const normalizeRevenueDaily = (statsObj, fallbackTag) => {
+    const source = Array.isArray(statsObj?.revenue_daily) ? statsObj.revenue_daily : [];
+    const rows = source
+      .map((item) => {
+        const period = String(item?.period || "");
+        const dt = parseDate(period);
+        const label = dt
+          ? `${String(dt.getDate()).padStart(2, "0")}/${String(dt.getMonth() + 1).padStart(2, "0")}`
+          : period || "--";
+        return {
+          label,
+          value: Number(item?.revenue) || 0,
+          dateKey: period || "--",
+        };
+      })
+      .filter((item) => item.dateKey !== "--");
+    if (rows.length > 0) return rows;
+    return revenueTimelineData.map((item, idx) => ({
+      label: item.label,
+      value: item.value,
+      dateKey: `${fallbackTag}-${idx}`,
+    }));
+  };
+  const revenueLineDailyTimelineData = useMemo(
+    () => normalizeRevenueDaily(revenueLineYearStats, "fallback-line"),
+    [revenueLineYearStats, revenueTimelineData]
+  );
+  const revenueComboDailyTimelineData = useMemo(
+    () => normalizeRevenueDaily(revenueComboYearStats, "fallback-combo"),
+    [revenueComboYearStats, revenueTimelineData]
+  );
+  const revenueLast30DaysData = useMemo(
+    () => revenueLineDailyTimelineData.slice(-Math.max(1, Number(revenueLineDays) || 1)),
+    [revenueLineDailyTimelineData, revenueLineDays]
+  );
+  const revenueByMonthData = useMemo(() => {
+    const source = Array.isArray(revenueMonthlyYearStats?.revenue_over_time)
+      ? revenueMonthlyYearStats.revenue_over_time
+      : [];
+    return source
+      .map((item) => ({
+        label: item?.period || "--",
+        value: Number(item?.revenue) || 0,
+      }))
+      .slice(-Math.max(1, Number(revenueMonthlyWindow) || 1))
+      .map((item, idx) => ({
+        label: item.label,
+        value: item.value,
+        color: chartColors[idx % chartColors.length],
+      }));
+  }, [revenueMonthlyYearStats, revenueMonthlyWindow]);
+  const revenueComboBaseData = useMemo(
+    () => revenueComboDailyTimelineData.slice(-Math.max(1, Number(revenueComboDays) || 1)),
+    [revenueComboDailyTimelineData, revenueComboDays]
+  );
+  const revenueComboData = useMemo(() => {
+    const windowSize = Math.max(2, Number(revenueComboTrendWindow) || 7);
+    return revenueComboBaseData.map((item, idx) => {
+      const from = Math.max(0, idx - (windowSize - 1));
+      const slice = revenueComboBaseData.slice(from, idx + 1);
+      const trend = slice.reduce((sum, x) => sum + (Number(x.value) || 0), 0) / (slice.length || 1);
+      return {
+        label: item.label,
+        revenue: Number(item.value) || 0,
+        trend,
+      };
+    });
+  }, [revenueComboBaseData, revenueComboTrendWindow]);
+  const cancellationTrendData = useMemo(() => {
+    const source = Array.isArray(chartStats.cancellations_over_time) ? chartStats.cancellations_over_time : [];
     return source.map((item, idx) => ({
-      label: item.metric || `Hành vi ${idx + 1}`,
-      value: Number(item.value) || 0,
+      label: item.period || `Mốc ${idx + 1}`,
+      value: (Number(item.cancel_rate) || 0) <= 1 ? (Number(item.cancel_rate) || 0) * 100 : Number(item.cancel_rate) || 0,
       color: chartColors[idx % chartColors.length],
     }));
   }, [chartStats]);
+  const bookingTrendDisplayData = useMemo(() => {
+    const n = Math.max(1, Number(bookingTrendPoints) || 1);
+    return bookingTrendByPeriodData.slice(-n);
+  }, [bookingTrendByPeriodData, bookingTrendPoints]);
+  const bookingByRoomTypeDisplayData = useMemo(() => {
+    const n = Math.max(1, Number(bookingRoomTypeTopN) || 1);
+    return bookingByRoomTypeData.slice(0, n);
+  }, [bookingByRoomTypeData, bookingRoomTypeTopN]);
+  const bookingDensityDisplayData = useMemo(() => {
+    const n = Math.max(1, Number(bookingDensityPoints) || 1);
+    return bookingCountChartData.slice(-n);
+  }, [bookingCountChartData, bookingDensityPoints]);
+  const cancellationTrendDisplayData = useMemo(() => {
+    const n = Math.max(1, Number(cancellationTrendPoints) || 1);
+    return cancellationTrendData.slice(-n);
+  }, [cancellationTrendData, cancellationTrendPoints]);
+  const cancellationTopDisplayData = useMemo(() => {
+    const n = Math.max(1, Number(cancellationTopN) || 1);
+    return cancellationChartData.slice(0, n);
+  }, [cancellationChartData, cancellationTopN]);
   const statsChartHeight = statsGrain === "week" ? 280 : 180;
   useEffect(() => {
     if (!["month", "quarter", "total"].includes(statsGrain)) {
@@ -1463,7 +2589,7 @@ const AdminDashboard = () => {
     };
     const res = await createUserProfile(payload);
     if (res.success) {
-      await fetchUsers();
+      await fetchUsers({ force: true });
       setUserForm({ email: "", full_name: "", phone: "", role: "customer", password: "" });
       alert("Đã tạo user mới");
     } else {
@@ -1534,15 +2660,6 @@ const AdminDashboard = () => {
               <h3 style={{ margin: 0 }}>Thống kê quản trị</h3>
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <select
-                  value={statsGrain}
-                  onChange={(e) => setStatsGrain(e.target.value)}
-                  style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
-                >
-                  <option value="month">Theo tháng</option>
-                  <option value="quarter">Theo quý</option>
-                  <option value="total">Tổng doanh thu đến hiện tại</option>
-                </select>
-                <select
                   value={statsYear}
                   onChange={(e) => setStatsYear(Number(e.target.value))}
                   style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
@@ -1554,7 +2671,7 @@ const AdminDashboard = () => {
                   ))}
                 </select>
                 <button
-                  onClick={() => fetchChartStats(statsGrain, statsYear)}
+                  onClick={() => fetchChartStats(statsGrain, statsYear, true)}
                   style={{
                     padding: "8px 12px",
                     borderRadius: 8,
@@ -1567,34 +2684,193 @@ const AdminDashboard = () => {
                 </button>
               </div>
             </div>
+            <div style={{ fontSize: 12, color: "#6b7280", marginTop: 6 }}>
+              Bộ lọc thời gian trên áp dụng cho dữ liệu thống kê của toàn bộ các biểu đồ trong tab này.
+            </div>
             {chartStatsLoading && <p>Đang tải dữ liệu biểu đồ...</p>}
             {chartStatsError && (
               <p style={{ color: "red" }}>
                 {chartStatsError.message || chartStatsError.detail || String(chartStatsError)}
               </p>
             )}
-            {tab === "Doanh thu theo thời gian" && (
-              <ChartCard
-                title="Biểu đồ Cột Doanh thu theo Thời gian"
-                subtitle={
-                  statsGrain === "quarter"
-                    ? "Q1=Th1-3, Q2=Th4-6, Q3=Th7-9, Q4=Th10-12"
-                    : "Mỗi cột là một mốc thời gian; màu xanh = cao, đỏ = thấp"
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: 10,
+                marginBottom: 12,
+              }}
+            >
+              <MetricCard
+                label="Doanh thu tích lũy"
+                value={formatRoomPrice(revenueSummary.total, "USD")}
+                hint={`TB ${formatRoomPrice(revenueSummary.avg, "USD")} / kỳ`}
+                tone="success"
+              />
+              <MetricCard
+                label="Kỳ doanh thu cao nhất"
+                value={revenueSummary.bestPeriod}
+                hint={formatRoomPrice(revenueSummary.bestValue, "USD")}
+                tone="info"
+              />
+              <MetricCard
+                label="Tăng trưởng kỳ gần nhất"
+                value={
+                  revenueSummary.hasGrowthBase
+                    ? `${revenueSummary.growthPercent >= 0 ? "+" : ""}${revenueSummary.growthPercent.toFixed(1)}%`
+                    : "--"
                 }
-              >
-                {revenueTimeChartData.length > 0 ? (
-                  <BarChart
-                    data={revenueTimeChartData}
-                    height={420}
-                    showScale
-                    scaleTicks={6}
-                    valueFormatter={(v) => formatRoomPrice(v, "USD")}
-                    minWidthPx={1200}
-                  />
-                ) : (
-                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                )}
-              </ChartCard>
+                hint={revenueSummary.hasGrowthBase ? "So với kỳ liền trước" : "Cần tối thiểu 2 kỳ dữ liệu"}
+                tone={revenueSummary.growthPercent >= 0 ? "success" : "warning"}
+              />
+              <MetricCard
+                label="Công suất phòng hiện tại"
+                value={`${occupancyRate}%`}
+                hint={`${occupancyData.find((x) => x.label === "Đang có khách")?.value || 0}/${roomItems.length || 0} phòng có khách`}
+                tone={occupancyRate >= 70 ? "success" : occupancyRate >= 50 ? "info" : "warning"}
+              />
+            </div>
+            {tab === "Doanh thu theo thời gian" && (
+              <div style={{ display: "grid", gap: 12 }}>
+                <div style={{ width: "100%" }}>
+                  <ChartCard
+                    title="Doanh thu 30 ngày gần nhất"
+                    subtitle="Biểu đồ line lớn thể hiện doanh thu theo từng ngày"
+                  >
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 8 }}>
+                    <select
+                      value={revenueLineYear}
+                      onChange={(e) => setRevenueLineYear(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      {availableStatsYears.map((y) => (
+                        <option key={`revenue-line-year-${y}`} value={y}>
+                          Năm {y}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={revenueLineDays}
+                      onChange={(e) => setRevenueLineDays(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={7}>7 ngày</option>
+                      <option value={30}>30 ngày</option>
+                      <option value={60}>60 ngày</option>
+                      <option value={90}>90 ngày</option>
+                    </select>
+                  </div>
+                    {revenueLineError && (
+                      <p style={{ margin: "0 0 8px", color: "red" }}>
+                        {revenueLineError?.message || revenueLineError?.detail || String(revenueLineError)}
+                      </p>
+                    )}
+                    {revenueLineLoading ? (
+                      <p style={{ margin: 0, color: "#6b7280" }}>Đang tải dữ liệu năm {revenueLineYear}...</p>
+                    ) : revenueLast30DaysData.length > 0 ? (
+                      <Revenue30DaysRecharts data={revenueLast30DaysData} height={380} />
+                    ) : (
+                      <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                    )}
+                  </ChartCard>
+                </div>
+                <ChartCard
+                  title="Doanh thu theo tháng"
+                  subtitle="Biểu đồ cột lớn theo tháng"
+                >
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 8 }}>
+                    <select
+                      value={revenueMonthlyYear}
+                      onChange={(e) => setRevenueMonthlyYear(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      {availableStatsYears.map((y) => (
+                        <option key={`revenue-month-year-${y}`} value={y}>
+                          Năm {y}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={revenueMonthlyWindow}
+                      onChange={(e) => setRevenueMonthlyWindow(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={6}>6 tháng</option>
+                      <option value={12}>12 tháng</option>
+                      <option value={24}>24 tháng</option>
+                    </select>
+                  </div>
+                  {revenueMonthlyError && (
+                    <p style={{ margin: "0 0 8px", color: "red" }}>
+                      {revenueMonthlyError?.message || revenueMonthlyError?.detail || String(revenueMonthlyError)}
+                    </p>
+                  )}
+                  {revenueMonthlyLoading ? (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Đang tải dữ liệu năm {revenueMonthlyYear}...</p>
+                  ) : revenueByMonthData.length > 0 ? (
+                    <RevenueByMonthRecharts data={revenueByMonthData} height={380} />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+                <ChartCard
+                  title="Combo chart: xu hướng và doanh thu"
+                  subtitle="Cột thể hiện doanh thu, đường thể hiện xu hướng trung bình trượt"
+                >
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 8 }}>
+                    <select
+                      value={revenueComboYear}
+                      onChange={(e) => setRevenueComboYear(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      {availableStatsYears.map((y) => (
+                        <option key={`revenue-combo-year-${y}`} value={y}>
+                          Năm {y}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={revenueComboDays}
+                      onChange={(e) => setRevenueComboDays(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={30}>30 ngày</option>
+                      <option value={60}>60 ngày</option>
+                      <option value={90}>90 ngày</option>
+                    </select>
+                    <select
+                      value={revenueComboTrendWindow}
+                      onChange={(e) => setRevenueComboTrendWindow(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={3}>Trend MA3</option>
+                      <option value={7}>Trend MA7</option>
+                      <option value={14}>Trend MA14</option>
+                    </select>
+                  </div>
+                  <div style={{ fontSize: 12, color: "#6b7280", marginBottom: 8 }}>
+                    MA (Moving Average) = trung bình trượt, dùng để làm mượt biến động ngắn hạn.
+                  </div>
+                  {revenueComboError && (
+                    <p style={{ margin: "0 0 8px", color: "red" }}>
+                      {revenueComboError?.message || revenueComboError?.detail || String(revenueComboError)}
+                    </p>
+                  )}
+                  {revenueComboLoading ? (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Đang tải dữ liệu năm {revenueComboYear}...</p>
+                  ) : revenueComboData.length > 0 ? (
+                    <RevenueComboChart
+                      data={revenueComboData}
+                      height={380}
+                      barFormatter={(v) => Math.round(v).toString()}
+                      lineFormatter={(v) => formatRoomPrice(v, "USD")}
+                      trendLabel={`Xu hướng (MA${revenueComboTrendWindow})`}
+                    />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+              </div>
             )}
             {tab === "Số lượng đặt phòng" && (
               <div style={{ display: "grid", gap: 12 }}>
@@ -1602,14 +2878,24 @@ const AdminDashboard = () => {
                   title="Xu hướng tổng số lượng đặt phòng"
                   subtitle="Mỗi điểm là tổng booking trong một mốc thời gian"
                 >
-                  {bookingTrendByPeriodData.length > 0 ? (
-                    <LineChart
-                      data={bookingTrendByPeriodData}
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+                    <select
+                      value={bookingTrendPoints}
+                      onChange={(e) => setBookingTrendPoints(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={6}>6 mốc gần nhất</option>
+                      <option value={12}>12 mốc gần nhất</option>
+                      <option value={24}>24 mốc gần nhất</option>
+                    </select>
+                  </div>
+                  {bookingTrendDisplayData.length > 0 ? (
+                    <StatsLineRecharts
+                      data={bookingTrendDisplayData}
                       height={360}
                       valueFormatter={(v) => `${Math.round(v)} lượt`}
-                      showScale
-                      scaleTicks={6}
-                      showPointLabels
+                      tooltipLabel="Lượt đặt"
+                      axisFormatter={(v) => `${Math.round(v)}`}
                     />
                   ) : (
                     <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
@@ -1619,10 +2905,101 @@ const AdminDashboard = () => {
                   title="Phân bổ booking theo loại phòng"
                   subtitle="Giúp nhận diện loại phòng phổ biến"
                 >
-                  {bookingByRoomTypeData.length > 0 ? (
-                    <HorizontalBarChart data={bookingByRoomTypeData} />
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+                    <select
+                      value={bookingRoomTypeTopN}
+                      onChange={(e) => setBookingRoomTypeTopN(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={5}>Top 5</option>
+                      <option value={8}>Top 8</option>
+                      <option value={12}>Top 12</option>
+                    </select>
+                  </div>
+                  {bookingByRoomTypeDisplayData.length > 0 ? (
+                    <StatsHorizontalBarRecharts
+                      data={bookingByRoomTypeDisplayData}
+                      height={360}
+                      valueFormatter={(v) => `${Math.round(v)} lượt`}
+                      tooltipLabel="Lượt đặt"
+                      axisFormatter={(v) => `${Math.round(v)}`}
+                    />
                   ) : (
                     <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+                <ChartCard
+                  title="Mật độ booking theo kỳ và loại phòng"
+                  subtitle="Bóc tách booking theo từng kỳ để thấy sự dịch chuyển nhu cầu"
+                >
+                  <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 8 }}>
+                    <select
+                      value={bookingDensityPoints}
+                      onChange={(e) => setBookingDensityPoints(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={12}>12 mốc</option>
+                      <option value={16}>16 mốc</option>
+                      <option value={24}>24 mốc</option>
+                    </select>
+                  </div>
+                  {bookingDensityDisplayData.length > 0 ? (
+                    <StatsBarRecharts
+                      data={bookingDensityDisplayData}
+                      height={Math.max(statsChartHeight + 160, 360)}
+                      valueFormatter={(v) => `${Math.round(v)} lượt`}
+                      tooltipLabel="Lượt đặt"
+                      axisFormatter={(v) => `${Math.round(v)}`}
+                    />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                </ChartCard>
+                <ChartCard
+                  title="Tỷ lệ hủy theo thời gian"
+                  subtitle="Theo dõi tín hiệu bất thường để chủ động xử lý chính sách đặt phòng"
+                >
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginBottom: 8 }}>
+                    <select
+                      value={cancellationTrendPoints}
+                      onChange={(e) => setCancellationTrendPoints(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={6}>6 mốc trend</option>
+                      <option value={12}>12 mốc trend</option>
+                      <option value={24}>24 mốc trend</option>
+                    </select>
+                    <select
+                      value={cancellationTopN}
+                      onChange={(e) => setCancellationTopN(Number(e.target.value))}
+                      style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                    >
+                      <option value={5}>Top 5 tỉ lệ hủy</option>
+                      <option value={8}>Top 8 tỉ lệ hủy</option>
+                      <option value={12}>Top 12 tỉ lệ hủy</option>
+                    </select>
+                  </div>
+                  {cancellationTrendDisplayData.length > 0 ? (
+                    <StatsLineRecharts
+                      data={cancellationTrendDisplayData}
+                      height={320}
+                      valueFormatter={(v) => `${Number(v).toFixed(1)}%`}
+                      tooltipLabel="Tỷ lệ hủy"
+                      axisFormatter={(v) => `${Number(v).toFixed(1)}%`}
+                    />
+                  ) : (
+                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
+                  )}
+                  {cancellationTopDisplayData.length > 0 && (
+                    <div style={{ marginTop: 8 }}>
+                      <StatsHorizontalBarRecharts
+                        data={cancellationTopDisplayData}
+                        height={320}
+                        valueFormatter={(v) => `${Number(v).toFixed(1)}%`}
+                        tooltipLabel="Tỷ lệ hủy"
+                        axisFormatter={(v) => `${Number(v).toFixed(1)}%`}
+                      />
+                    </div>
                   )}
                 </ChartCard>
               </div>
@@ -1653,52 +3030,12 @@ const AdminDashboard = () => {
                   </div>
                 </div>
                 <ChartCard
-                  title="Tỷ lệ sử dụng theo từng dịch vụ (%)"
-                  subtitle="So sánh nhanh dịch vụ nào có tỷ lệ chọn cao"
+                  title="Phân bố dịch vụ bổ sung"
+                  subtitle="Giúp staff nhìn nhanh dịch vụ nào đang chiếm tỷ trọng cao nhất"
                 >
-                  {addonUsageChartData.length > 0 ? (
-                    <BarChart
-                      data={addonUsageChartData}
-                      height={420}
-                      minWidthPx={1200}
-                      showScale
-                      scaleTicks={6}
-                      valueFormatter={(v) => `${Number(v).toFixed(1)}%`}
-                    />
-                  ) : (
-                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                  )}
-                </ChartCard>
-                <ChartCard
-                  title="Số lượt sử dụng theo từng dịch vụ"
-                  subtitle="Đọc theo số lượt thực tế để dễ quyết định ưu tiên"
-                >
-                  {addonUsageCountData.length > 0 ? (
-                    <HorizontalBarChart data={addonUsageCountData} />
-                  ) : (
-                    <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                  )}
+                  <AddonUsagePieRecharts data={addonUsagePieData} height={340} />
                 </ChartCard>
               </div>
-            )}
-            {tab === "Phân tích hành vi khách hàng" && (
-              <ChartCard
-                title="Biểu đồ Cột Phân tích Hành vi Khách hàng"
-                subtitle="Lượt truy cập/xem/chuyển đổi và thời gian phiên trung bình"
-              >
-                {behaviorChartData.length > 0 ? (
-                  <BarChart data={behaviorChartData} height={420} minWidthPx={1200} />
-                ) : (
-                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                )}
-                {(chartStats.notes || []).length > 0 && (
-                  <div style={{ marginTop: 8, fontSize: 12, color: "#6b7280" }}>
-                    {(chartStats.notes || []).map((n, idx) => (
-                      <div key={`note-${idx}`}>- {n}</div>
-                    ))}
-                  </div>
-                )}
-              </ChartCard>
             )}
           </section>
         )}
@@ -1733,9 +3070,12 @@ const AdminDashboard = () => {
               <ChartCard title="Đặt phòng theo trạng thái" subtitle="Chờ xác nhận / Đã xác nhận / Đã hủy / Hoàn tất">
                 <DonutChart data={bookingStatusSummaryData} />
               </ChartCard>
-              <ChartCard title="Doanh thu theo tháng" subtitle="Chỉ tính confirmed/checked_in/completed">
-                {monthlyRevenueData.length > 0 ? (
-                  <LineChart data={monthlyRevenueData} />
+              <ChartCard title="Doanh thu tháng này" subtitle="Đường doanh thu theo từng ngày trong tháng hiện tại">
+                {currentMonthRevenueData.length > 0 ? (
+                  <RevenueMonthlyHeroChart
+                    data={currentMonthRevenueData}
+                    valueFormatter={(v) => `${Math.round(v)}`}
+                  />
                 ) : (
                   <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
                 )}
@@ -1758,149 +3098,6 @@ const AdminDashboard = () => {
           </section>
         )}
 
-        {/* Booking management */}
-        {tab === "Đặt phòng" && (
-          <section
-            style={{
-              border: "1px solid #e5e7eb",
-              borderRadius: 12,
-              padding: 16,
-              background: "#fff",
-              boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
-              marginBottom: 16,
-            }}
-          >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0 }}>Tất cả đặt phòng</h3>
-            <div style={{ display: "flex", gap: 8 }}>
-              <button
-                onClick={() => setShowAllBookings((v) => !v)}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: 8,
-                  border: "1px solid #e5e7eb",
-                  background: "#fff",
-                  cursor: "pointer",
-                }}
-              >
-                {showAllBookings ? "Thu gọn" : "Xem tất cả"}
-              </button>
-              <button
-                onClick={fetchBookings}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: 8,
-                  border: "1px solid #e5e7eb",
-                  background: "#fff",
-                  cursor: "pointer",
-                }}
-              >
-                Tải lại
-              </button>
-            </div>
-          </div>
-          <div style={{ fontSize: 12, color: "#6b7280", marginTop: 6 }}>
-            Trạng thái hỗ trợ: pending, confirmed, checked_in, completed, cancelled. No-show chưa hỗ trợ API.
-          </div>
-          {bookingsLoading && <p>Đang tải đặt phòng...</p>}
-          {bookingError && (
-            <p style={{ color: "red" }}>
-              {bookingError.message || bookingError.detail || String(bookingError)}
-            </p>
-          )}
-          <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 8 }}>
-            <div
-              style={{
-                border: "1px solid #e5e7eb",
-                borderRadius: 10,
-                padding: 10,
-                minWidth: 160,
-                background: "#f8fafc",
-              }}
-            >
-              <div style={{ fontSize: 13, color: "#4b5563" }}>Tổng đặt phòng</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>{bookings.length}</div>
-            </div>
-            <div
-              style={{
-                border: "1px solid #e5e7eb",
-                borderRadius: 10,
-                padding: 10,
-                minWidth: 160,
-                background: "#f8fafc",
-              }}
-            >
-              <div style={{ fontSize: 13, color: "#4b5563" }}>Doanh thu (confirmed+)</div>
-              <div style={{ fontSize: 20, fontWeight: 700 }}>
-                {formatRoomPrice(totalRevenue, "USD")}
-              </div>
-            </div>
-            <div
-              style={{
-                border: "1px solid #e5e7eb",
-                borderRadius: 10,
-                padding: 10,
-                minWidth: 160,
-                background: "#fff7ed",
-              }}
-            >
-              <div style={{ fontSize: 13, color: "#92400e" }}>Giá trị đặt phòng chờ xác nhận</div>
-              <div style={{ fontSize: 20, fontWeight: 700, color: "#92400e" }}>
-                {formatRoomPrice(totalPending, "USD")}
-              </div>
-            </div>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
-            {displayBookings.map((b) => (
-              <div
-                key={b.booking_id || b.id}
-                style={{
-                  border: "1px solid #e5e7eb",
-                  borderRadius: 10,
-                  padding: 12,
-                  display: "grid",
-                  gridTemplateColumns: "1fr auto",
-                  gap: 8,
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700 }}>
-                    #{b.booking_id || b.id} — {b.room_type?.name || "Phòng"}
-                  </div>
-                  <div style={{ color: "#4b5563", fontSize: 13 }}>
-                    {b.check_in_date} → {b.check_out_date} · {b.num_adults} khách
-                  </div>
-                  <div style={{ color: "#4b5563", fontSize: 13 }}>
-                    Khách: {b.guest_full_name} · {b.guest_email || "--"} · {b.guest_phone || "--"}
-                  </div>
-                  <div style={{ color: "#1f2937", fontSize: 13, marginTop: 4 }}>
-                    Ghi chú: {b.special_request || "—"}
-                  </div>
-                </div>
-                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                  <span style={{ fontWeight: 700 }}>
-                    {formatRoomPrice(b.total_price, b.currency || b.room_type?.currency || "USD")}
-                  </span>
-                  <select
-                    value={b.status}
-                    onChange={(e) => updateBookingStatus(b.booking_id || b.id, e.target.value)}
-                    style={{ padding: 6, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                  >
-                    <option value="pending">Chờ xác nhận</option>
-                    <option value="confirmed">Đã xác nhận</option>
-                    <option value="checked_in">Đã nhận phòng</option>
-                    <option value="completed">Hoàn tất</option>
-                    <option value="cancelled">Đã hủy</option>
-                  </select>
-                </div>
-              </div>
-            ))}
-            {displayBookings.length === 0 && !bookingsLoading && (
-              <p>Chưa có đặt phòng.</p>
-            )}
-          </div>
-          </section>
-        )}
         {/* Report summary charts */}
         {tab === "Báo cáo" && (
           <section
@@ -2027,7 +3224,7 @@ const AdminDashboard = () => {
                 <option value="topBooking">Lượt đặt cao nhất</option>
               </select>
               <button
-                onClick={fetchRoomStats}
+                onClick={() => fetchRoomStats({ force: true })}
                 style={{
                   padding: "8px 12px",
                   borderRadius: 8,
@@ -2086,7 +3283,7 @@ const AdminDashboard = () => {
           </div>
           </section>
         )}
-        {/* Amenity stats */}
+        {/* Thong ke dich vu */}
         {tab === "Dịch vụ" && (
           <section
             style={{
@@ -2098,35 +3295,19 @@ const AdminDashboard = () => {
               marginBottom: 16,
             }}
           >
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
-                gap: 12,
-                marginBottom: 12,
-              }}
-            >
-              <ChartCard title="Top tiện ích theo lượt đặt">
-                {amenityTopData.length > 0 ? (
-                  <BarChart data={amenityTopData} />
-                ) : (
-                  <p style={{ margin: 0, color: "#6b7280" }}>Chưa có dữ liệu</p>
-                )}
-              </ChartCard>
-            </div>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0 }}>Thống kê dịch vụ (tiện ích)</h3>
+            <h3 style={{ margin: 0 }}>Quản lý dịch vụ tiện ích</h3>
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <select
                 value={amenitySort}
                 onChange={(e) => setAmenitySort(e.target.value)}
                 style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
               >
-                <option value="booking">Sắp xếp: Lượt đặt giảm dần</option>
-                <option value="name">Sắp xếp: Tên A-Z</option>
+                <option value="booking">Sắp xếp: Mức dùng giảm dần</option>
+                <option value="name">Sắp xếp: Tên từ A đến Z</option>
               </select>
               <button
-                onClick={fetchAmenityStats}
+                onClick={() => Promise.all([fetchAmenityStats({ force: true }), fetchAddonCatalog({ force: true })])}
                 style={{
                   padding: "8px 12px",
                   borderRadius: 8,
@@ -2139,10 +3320,15 @@ const AdminDashboard = () => {
               </button>
             </div>
           </div>
-          {amenityStatsLoading && <p>Đang tải thống kê dịch vụ...</p>}
-          {amenityStatsError && (
+          <div style={{ fontSize: 12, color: "#6b7280", marginTop: 6 }}>
+            Danh sách được đồng nhất từ tiện ích phòng và add-on (tiện ích thêm) để khớp với form đặt phòng.
+          </div>
+          {(amenityStatsLoading || addonCatalogLoading) && <p>Đang tải danh mục dịch vụ...</p>}
+          {(amenityStatsError || addonCatalogError) && (
             <p style={{ color: "red" }}>
-              {amenityStatsError.message || amenityStatsError.detail || String(amenityStatsError)}
+              {(addonCatalogError || amenityStatsError)?.message ||
+                (addonCatalogError || amenityStatsError)?.detail ||
+                String(addonCatalogError || amenityStatsError)}
             </p>
           )}
           <div
@@ -2153,9 +3339,9 @@ const AdminDashboard = () => {
               marginTop: 8,
             }}
           >
-            {sortedAmenityStats.map((a, idx) => (
+            {unifiedServiceRows.map((a, idx) => (
               <div
-                key={`${a.name || a.code || idx}-${idx}`}
+                key={`${a.key || a.name || idx}-${idx}`}
                 style={{
                   border: "1px solid #e5e7eb",
                   borderRadius: 10,
@@ -2164,12 +3350,31 @@ const AdminDashboard = () => {
                   gap: 6,
                 }}
               >
-                <div style={{ fontWeight: 700 }}>{a.name || "(không có tên)"}</div>
-                <div style={{ color: "#4b5563", fontSize: 13 }}>Loại: {a.type || "--"}</div>
-                <div style={{ fontSize: 13 }}>Lượt đặt: <strong>{a.booking_count}</strong></div>
+                <div style={{ fontWeight: 700 }}>
+                  {translateAmenityLabel(a.name || "(không có tên)")}
+                </div>
+                <div style={{ color: "#4b5563", fontSize: 13 }}>Nhóm dịch vụ: {formatAmenityTypeVi(a.type)}</div>
+                <div style={{ fontSize: 13 }}>
+                  Nguồn:
+                  <strong>
+                    {" "}
+                    {a.fromAmenity && a.fromAddon
+                      ? "Tiện ích + Add-on"
+                      : a.fromAddon
+                      ? "Add-on"
+                      : "Tiện ích"}
+                  </strong>
+                </div>
+                <div style={{ fontSize: 13 }}>
+                  Giá: <strong>{a.price === null ? "--" : formatRoomPrice(a.price, a.currency || "VND")}</strong>
+                </div>
+                <div style={{ fontSize: 13 }}>Mức dùng: <strong>{a.booking_count}</strong></div>
+                <div style={{ fontSize: 13 }}>
+                  Trạng thái: <strong>{a.isActive === false ? "Đang tắt" : "Đang bật"}</strong>
+                </div>
               </div>
             ))}
-            {amenityStats.length === 0 && !amenityStatsLoading && (
+            {unifiedServiceRows.length === 0 && !amenityStatsLoading && !addonCatalogLoading && (
               <p>Chưa có dữ liệu.</p>
             )}
           </div>
@@ -2200,7 +3405,7 @@ const AdminDashboard = () => {
                 <option value="name">Sắp xếp: Tên A-Z</option>
               </select>
               <button
-                onClick={fetchCustomerStats}
+                onClick={() => fetchCustomerStats({ force: true })}
                 style={{
                   padding: "8px 12px",
                   borderRadius: 8,
@@ -2248,7 +3453,7 @@ const AdminDashboard = () => {
                   Lượt đặt: <strong>{c.booking_count}</strong>
                 </div>
                 <div style={{ fontSize: 13 }}>
-                  Doanh thu: <strong>${c.total_revenue || 0}</strong>
+                  Doanh thu: <strong>{formatRoomPrice(c.total_revenue || 0, "VND")}</strong>
                 </div>
               </div>
             ))}
@@ -2287,7 +3492,7 @@ const AdminDashboard = () => {
                 <option value="admin">Quản trị</option>
               </select>
             <button
-              onClick={fetchUsers}
+              onClick={() => fetchUsers({ force: true })}
               style={{
                 padding: "8px 12px",
                 borderRadius: 8,
@@ -2420,6 +3625,160 @@ const AdminDashboard = () => {
         )}
 
         {tab === "Phòng & Giá" && (
+          <section style={{ marginBottom: 16 }}>
+            <RoomPriceToolbar
+              onAddRoomType={openAddRoomTypePanel}
+              onAddRoom={openAddRoomPanel}
+            />
+            <div
+              style={{
+                marginTop: 12,
+                marginBottom: 12,
+                display: "grid",
+                gap: 12,
+                gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))",
+              }}
+            >
+              <section
+                style={{
+                  border: "1px solid #e5e7eb",
+                  borderRadius: 12,
+                  padding: 12,
+                  background: "#fff",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
+                }}
+              >
+                <h4 style={{ margin: 0 }}>{isEditing ? "Sửa loại phòng" : "Thêm loại phòng"}</h4>
+                <form onSubmit={handleSubmit} style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                  <input
+                    name="name"
+                    placeholder="Tên loại phòng"
+                    value={form.name}
+                    onChange={handleChange}
+                    required
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  />
+                  <input
+                    name="base_price"
+                    type="number"
+                    placeholder="Giá cơ bản (VND)"
+                    value={form.base_price}
+                    onChange={handleChange}
+                    required
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  />
+                  <input
+                    name="currency"
+                    placeholder="Tiền tệ"
+                    value={form.currency}
+                    onChange={handleChange}
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: "#2563eb",
+                      color: "#fff",
+                      cursor: saving ? "not-allowed" : "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {saving ? "Đang lưu..." : isEditing ? "Cập nhật loại phòng" : "Tạo loại phòng"}
+                  </button>
+                </form>
+              </section>
+              <section
+                style={{
+                  border: "1px solid #e5e7eb",
+                  borderRadius: 12,
+                  padding: 12,
+                  background: "#fff",
+                  boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
+                }}
+              >
+                <h4 style={{ margin: 0 }}>{selectedItemId ? "Sửa phòng" : "Thêm phòng"}</h4>
+                <form onSubmit={submitItem} style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                  <input
+                    name="room_number"
+                    placeholder="Số phòng / mã phòng"
+                    value={itemForm.room_number}
+                    onChange={(e) => setItemForm((f) => ({ ...f, room_number: e.target.value }))}
+                    required
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  />
+                  <select
+                    name="room_type_id"
+                    value={itemForm.room_type_id}
+                    onChange={(e) => setItemForm((f) => ({ ...f, room_type_id: e.target.value }))}
+                    required
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  >
+                    <option value="">Chọn loại phòng</option>
+                    {rooms.map((rt) => (
+                      <option key={rt.id || rt.room_type_id} value={rt.room_type_id || rt.id}>
+                        {rt.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    name="status"
+                    value={itemForm.status}
+                    onChange={(e) => setItemForm((f) => ({ ...f, status: e.target.value }))}
+                    style={{ padding: 10, borderRadius: 8, border: "1px solid #e5e7eb" }}
+                  >
+                    <option value="available">Trống</option>
+                    <option value="occupied">Đang ở</option>
+                    <option value="maintenance">Bảo trì</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={savingItem}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 8,
+                      border: "none",
+                      background: "#16a34a",
+                      color: "#fff",
+                      cursor: savingItem ? "not-allowed" : "pointer",
+                      fontWeight: 600,
+                    }}
+                  >
+                    {savingItem ? "Đang lưu..." : selectedItemId ? "Cập nhật phòng" : "Tạo phòng"}
+                  </button>
+                </form>
+              </section>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "minmax(260px, 0.85fr) minmax(0, 1.4fr)",
+                gap: 12,
+                alignItems: "start",
+              }}
+            >
+              <RoomTypeList
+                roomTypes={roomTypeListData}
+                selectedRoomTypeId={selectedRoomTypeFilterId}
+                onSelectRoomType={(id) =>
+                  setSelectedRoomTypeFilterId((prev) =>
+                    String(prev || "") === String(id || "") ? null : id
+                  )
+                }
+              />
+              <RoomList
+                rooms={roomListData}
+                onEditRoom={handleEditItem}
+                onDeleteRoom={(roomId) => deleteItem(roomId)}
+              />
+            </div>
+          </section>
+        )}
+
+        {false && tab === "Phòng & Giá" && (
           <div
             style={{
               display: "grid",
@@ -2567,7 +3926,7 @@ const AdminDashboard = () => {
                     >
                       <strong>Danh sách cấu hình</strong>
                       <button
-                        onClick={fetchSeasonalPricing}
+                        onClick={() => fetchSeasonalPricing({ force: true })}
                         style={{
                           padding: "6px 10px",
                           borderRadius: 8,
@@ -2658,7 +4017,7 @@ const AdminDashboard = () => {
             >
               <h3 style={{ margin: 0 }}>Danh sách phòng</h3>
               <button
-                onClick={fetchRooms}
+                onClick={() => fetchRooms({ force: true })}
                 style={{
                   padding: "8px 12px",
                   borderRadius: 8,
@@ -2885,7 +4244,7 @@ const AdminDashboard = () => {
         )}
 
         {/* Physical rooms management */}
-        {tab === "Phòng & Giá" && (
+        {false && tab === "Phòng & Giá" && (
           <div
             style={{
               marginTop: 20,
@@ -2915,7 +4274,7 @@ const AdminDashboard = () => {
             >
               <h3 style={{ margin: 0 }}>Phòng thực (phòng cụ thể)</h3>
               <button
-                onClick={fetchRoomItems}
+                onClick={() => fetchRoomItems({ force: true })}
                 style={{
                   padding: "8px 12px",
                   borderRadius: 8,
@@ -3194,7 +4553,7 @@ const AdminDashboard = () => {
           </div>
         )}
 
-        {tab === "Thanh toán" && (
+        {tab === "CRM" && (
           <section
             style={{
               border: "1px solid #e5e7eb",
@@ -3205,18 +4564,95 @@ const AdminDashboard = () => {
               marginBottom: 16,
             }}
           >
-            <h3 style={{ marginTop: 0 }}>Thanh toán & hóa đơn</h3>
-            <div style={{ display: "grid", gap: 8, color: "#4b5563" }}>
-              <div>• Quản lý phương thức thanh toán (cash/card/transfer)</div>
-              <div>• Lịch sử giao dịch, xuất hóa đơn, hoàn tiền</div>
-              <div style={{ color: "#b45309" }}>
-                Chưa có API quản trị thanh toán tổng hợp. Có thể sử dụng bảng Staff Payments.
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+              <h3 style={{ margin: 0 }}>CRM & hanh vi khach hang</h3>
+              <button
+                onClick={() => fetchCustomerStats({ force: true })}
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  border: "1px solid #e5e7eb",
+                  background: "#fff",
+                  cursor: "pointer",
+                }}
+              >
+                Tai lai
+              </button>
+            </div>
+            <p style={{ marginTop: 8, color: "#6b7280", fontSize: 13 }}>
+              Map tu de xuat dashboard hoan chinh: uu tien loyalty, phan khuc VIP, chien dich remarketing.
+            </p>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: 10,
+                marginTop: 12,
+              }}
+            >
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 12, background: "#f8fafc" }}>
+                <div style={{ fontSize: 12, color: "#6b7280" }}>Tong khach co booking</div>
+                <div style={{ fontSize: 20, fontWeight: 700 }}>{sortedCustomerStats.length}</div>
+              </div>
+              <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 12, background: "#f8fafc" }}>
+                <div style={{ fontSize: 12, color: "#6b7280" }}>Top doanh thu khach</div>
+                <div style={{ fontSize: 20, fontWeight: 700 }}>
+                  {customerRevenueTopData[0]?.label || "Chua co"}
+                </div>
               </div>
             </div>
+
+            <div style={{ marginTop: 12 }}>
+              <ChartCard title="Top khach theo doanh thu">
+                {customerRevenueTopData.length > 0 ? (
+                  <BarChart data={customerRevenueTopData} />
+                ) : (
+                  <p style={{ margin: 0, color: "#6b7280" }}>Chua co du lieu</p>
+                )}
+              </ChartCard>
+            </div>
+
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))",
+                gap: 10,
+                marginTop: 12,
+              }}
+            >
+              {sortedCustomerStats.slice(0, 8).map((c, idx) => (
+                <div
+                  key={`${c.user_id || c.guest_email || idx}-crm-${idx}`}
+                  style={{
+                    border: "1px solid #e5e7eb",
+                    borderRadius: 10,
+                    padding: 12,
+                    display: "grid",
+                    gap: 6,
+                  }}
+                >
+                  <div style={{ fontWeight: 700 }}>
+                    {c.guest_full_name || c.guest_email || `Nguoi dung ${c.user_id || ""}`}
+                  </div>
+                  <div style={{ color: "#4b5563", fontSize: 13 }}>
+                    Email: {c.guest_email || "--"} · SDT: {c.guest_phone || "--"}
+                  </div>
+                  <div style={{ fontSize: 13 }}>
+                    Luot dat: <strong>{c.booking_count}</strong>
+                  </div>
+                  <div style={{ fontSize: 13 }}>
+                    Doanh thu: <strong>{formatRoomPrice(c.total_revenue || 0, "USD")}</strong>
+                  </div>
+                </div>
+              ))}
+              {sortedCustomerStats.length === 0 && !customerStatsLoading && (
+                <p>Chua co du lieu khach hang.</p>
+              )}
+            </div>
           </section>
         )}
 
-        {tab === "Khuyến mãi" && (
+        {tab === "Lộ trình triển khai" && (
           <section
             style={{
               border: "1px solid #e5e7eb",
@@ -3227,41 +4663,62 @@ const AdminDashboard = () => {
               marginBottom: 16,
             }}
           >
-            <h3 style={{ marginTop: 0 }}>Khuyến mãi & chính sách</h3>
-            <div style={{ display: "grid", gap: 8, color: "#4b5563" }}>
-              <div>• Voucher/Coupon</div>
-              <div>• Chương trình khuyến mãi</div>
-              <div>• Chính sách hủy phòng</div>
-            </div>
-            <p style={{ color: "#b45309", marginTop: 8 }}>
-              Chưa có API quản lý khuyến mãi. Có thể bổ sung model + endpoint khi cần.
+            <h3 style={{ marginTop: 0 }}>Map de xuat dashboard hoan chinh vao code hien tai</h3>
+            <p style={{ color: "#6b7280", fontSize: 13 }}>
+              Bang nay gan truc tiep module nghiep vu -&gt; tab hien co -&gt; API dang dung -&gt; buoc tiep theo.
             </p>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+                gap: 10,
+                marginTop: 12,
+              }}
+            >
+              {ADMIN_MODULE_MAP.map((m) => {
+                const badge = STATUS_META[m.status] || STATUS_META.planned;
+                return (
+                  <div
+                    key={m.name}
+                    style={{
+                      border: "1px solid #e5e7eb",
+                      borderRadius: 10,
+                      padding: 12,
+                      display: "grid",
+                      gap: 6,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                      <strong>{m.name}</strong>
+                      <span
+                        style={{
+                          fontSize: 12,
+                          padding: "2px 8px",
+                          borderRadius: 999,
+                          background: badge.bg,
+                          color: badge.color,
+                          fontWeight: 700,
+                        }}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#4b5563" }}>
+                      Tab hien tai: <strong>{m.currentTab}</strong>
+                    </div>
+                    <div style={{ fontSize: 13, color: "#4b5563" }}>
+                      API hien dung: <strong>{m.api}</strong>
+                    </div>
+                    <div style={{ fontSize: 13 }}>
+                      Viec tiep theo: {m.nextAction}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </section>
         )}
 
-        {tab === "Cấu hình" && (
-          <section
-            style={{
-              border: "1px solid #e5e7eb",
-              borderRadius: 12,
-              padding: 16,
-              background: "#fff",
-              boxShadow: "0 10px 30px rgba(0,0,0,0.04)",
-              marginBottom: 16,
-            }}
-          >
-            <h3 style={{ marginTop: 0 }}>Cấu hình hệ thống</h3>
-            <div style={{ display: "grid", gap: 8, color: "#4b5563" }}>
-              <div>• Email, SMS</div>
-              <div>• Cổng thanh toán</div>
-              <div>• Ngôn ngữ, tiền tệ</div>
-              <div>• SEO & nội dung website</div>
-            </div>
-            <p style={{ color: "#b45309", marginTop: 8 }}>
-              Chưa có API cấu hình. Có thể bổ sung bảng cấu hình + UI sau.
-            </p>
-          </section>
-        )}
       </main>
       <Footer />
     </div>

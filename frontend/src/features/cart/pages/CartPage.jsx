@@ -2,28 +2,50 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Navbar from "../../../shared/components/layout/Navbar";
 import Footer from "../../../shared/components/layout/Footer";
-import { cancelBooking, getMyBookings } from "../../../lib/api/bookings";
+import { deleteCartItem, listCartItems, updateCartItem } from "../../../lib/api/cart";
 import { useAuth } from "../../../lib/hooks/useAuth";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { formatRoomPrice, formatVnd } from "../../../lib/utils/pricing";
+import { computeDisplayPrice, formatRoomPrice, formatVnd } from "../../../lib/utils/pricing";
 import { translateAmenityLabel } from "../../../lib/utils/amenityI18n";
+
+const getCartStatusMeta = (status) => {
+  const normalized = String(status || "pending").toLowerCase();
+  if (["confirmed", "checked_in", "completed"].includes(normalized)) {
+    return {
+      label: "Đã xác nhận",
+      background: "#f0fdf4",
+      border: "#86efac",
+      badgeBackground: "#dcfce7",
+      badgeColor: "#166534",
+    };
+  }
+  return {
+    label: "Đang chờ xác nhận",
+    background: "#fef2f2",
+    border: "#fca5a5",
+    badgeBackground: "#fee2e2",
+    badgeColor: "#b91c1c",
+  };
+};
 
 const CartPage = () => {
   const { authenticated } = useAuth();
   const router = useRouter();
-  const [bookings, setBookings] = useState([]);
+  const [cartItems, setCartItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [loadingId, setLoadingId] = useState(null);
+  const [editDrafts, setEditDrafts] = useState({});
+  const [editingId, setEditingId] = useState(null);
 
-  const fetchBookings = async () => {
+  const fetchCartItems = async () => {
     if (!authenticated) return;
     setLoading(true);
-    const res = await getMyBookings();
+    const res = await listCartItems();
     if (res.success) {
       const data = Array.isArray(res.data) ? res.data : res.data?.results || [];
-      setBookings(data);
+      setCartItems(data);
       setError(null);
     } else {
       setError(res.error);
@@ -32,7 +54,30 @@ const CartPage = () => {
   };
 
   useEffect(() => {
-    fetchBookings();
+    fetchCartItems();
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated) return undefined;
+
+    const refreshCart = () => {
+      fetchCartItems();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshCart();
+      }
+    };
+
+    window.addEventListener("focus", refreshCart);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    const intervalId = window.setInterval(refreshCart, 15000);
+
+    return () => {
+      window.removeEventListener("focus", refreshCart);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.clearInterval(intervalId);
+    };
   }, [authenticated]);
 
   const parseAmenities = (specialRequest) => {
@@ -58,23 +103,18 @@ const CartPage = () => {
     }, 0);
   };
 
-  const visibleBookings = useMemo(() => {
+  const visibleCartItems = useMemo(() => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
-    return bookings
-      .filter((booking) => {
-        const status = String(booking.status || "").toLowerCase();
-        if (["checked_in", "completed", "cancelled"].includes(status)) {
-          return false;
-        }
-
-        const checkInDate = new Date(booking.check_in_date);
+    return cartItems
+      .filter((item) => {
+        const checkInDate = new Date(item.check_in_date);
         if (Number.isNaN(checkInDate.getTime())) {
           return false;
         }
         checkInDate.setHours(0, 0, 0, 0);
-        return checkInDate > today;
+        return checkInDate >= today;
       })
       .sort((a, b) => {
         const createdA = new Date(a.created_at || 0).getTime();
@@ -82,33 +122,79 @@ const CartPage = () => {
         if (createdA !== createdB) {
           return createdB - createdA;
         }
-        return Number(b.booking_id || b.id || 0) - Number(a.booking_id || a.id || 0);
+        return Number(b.cart_item_id || 0) - Number(a.cart_item_id || 0);
       });
-  }, [bookings]);
+  }, [cartItems]);
 
-  const handleCancelBooking = async (booking) => {
-    const bookingId = booking.booking_id || booking.id;
-    if (!bookingId) return;
-    const canCancel = !["checked_in", "completed", "cancelled"].includes(String(booking.status || "").toLowerCase());
-    if (!canCancel) {
-      alert("Đơn này không thể hủy ở trạng thái hiện tại.");
-      return;
-    }
-    const key = bookingId;
+  const handleDeleteCartItem = async (item) => {
+    const cartItemId = item.cart_item_id;
+    if (!cartItemId) return;
+    const key = cartItemId;
     setLoadingId(key);
-    const res = await cancelBooking(bookingId);
+    const res = await deleteCartItem(cartItemId);
     if (res.success) {
-      await fetchBookings();
+      await fetchCartItems();
     } else {
-      alert(res.error?.message || res.error?.detail || "Hủy đặt phòng thất bại");
+      alert(res.error?.message || res.error?.detail || "Xóa khỏi giỏ thất bại");
     }
     setLoadingId(null);
   };
 
-  const openBookingDetail = (booking) => {
-    const bookingId = booking.booking_id || booking.id;
-    if (!bookingId) return;
-    router.push(`/stay-details?bookingId=${bookingId}&viewOnly=1&from=cart`);
+  const startEditing = (item) => {
+    const key = item.cart_item_id;
+    setEditingId(key);
+    setEditDrafts((prev) => ({
+      ...prev,
+      [key]: {
+        check_in_date: item.check_in_date || "",
+        check_out_date: item.check_out_date || "",
+        num_adults: Number(item.num_adults || 1),
+      },
+    }));
+  };
+
+  const cancelEditing = () => {
+    setEditingId(null);
+  };
+
+  const saveCartItem = async (item) => {
+    const key = item.cart_item_id;
+    const draft = editDrafts[key];
+    if (!draft) return;
+    if (draft.check_in_date && draft.check_out_date) {
+      const checkIn = new Date(draft.check_in_date);
+      const checkOut = new Date(draft.check_out_date);
+      if (Number.isNaN(checkIn.getTime()) || Number.isNaN(checkOut.getTime()) || checkOut <= checkIn) {
+        alert("Ngày trả phòng cần sau ngày nhận phòng.");
+        return;
+      }
+    }
+    setLoadingId(key);
+    const res = await updateCartItem(key, {
+      check_in_date: draft.check_in_date,
+      check_out_date: draft.check_out_date,
+      num_adults: Number(draft.num_adults || 1),
+    });
+    if (res.success) {
+      setEditingId(null);
+      await fetchCartItems();
+    } else {
+      alert(res.error?.message || res.error?.detail || "Cập nhật giỏ thất bại");
+    }
+    setLoadingId(null);
+  };
+
+  const buildEditBookingUrl = (item) => {
+    const params = new URLSearchParams({
+      roomId: String(item.room_type?.room_type_id || item.room_type_id || ""),
+      checkIn: item.check_in_date || "",
+      checkOut: item.check_out_date || "",
+      guests: String(item.num_adults || 1),
+    });
+    if (item.room?.room_id || item.room_id) {
+      params.set("room", String(item.room?.room_id || item.room_id));
+    }
+    return `/booking?${params.toString()}`;
   };
 
   return (
@@ -118,7 +204,7 @@ const CartPage = () => {
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
           <h1 style={{ fontSize: 24, fontWeight: 700, margin: 0 }}>Giỏ đặt phòng</h1>
           <button
-            onClick={fetchBookings}
+            onClick={fetchCartItems}
             style={{
               padding: "8px 12px",
               borderRadius: 8,
@@ -139,51 +225,98 @@ const CartPage = () => {
 
         {loading && <p>Đang tải giỏ...</p>}
 
-        {!loading && visibleBookings.length === 0 && (
+        {!loading && visibleCartItems.length === 0 && (
           <p style={{ marginTop: 16 }}>
-            Chưa có đơn đặt phòng chưa check-in trong tương lai.
+            Chưa có mục nào trong giỏ đặt phòng.
             {" "}
             <Link href="/home" style={{ color: "#2563eb" }}>Về trang chủ</Link>
           </p>
         )}
 
-        {!loading && visibleBookings.length > 0 && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 12 }}>
-            {visibleBookings.map((item) => {
-              const bookingDisplayId = item.booking_id || item.id;
+        {!loading && visibleCartItems.length > 0 && (
+          <div
+            style={{
+              display: "block",
+              marginTop: 12,
+            }}
+          >
+            <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {visibleCartItems.map((item) => {
+              const cartDisplayId = item.cart_item_id;
               const amenities = parseAmenities(item.special_request);
               const amenitySurchargeVnd = getAmenitySurchargeVnd(item.special_request);
+              const statusMeta = getCartStatusMeta(item.booking_status);
+              const displayCurrency =
+                item.currency || item.room?.room_type?.currency || item.room_type?.currency || "USD";
               const roomTypeName =
                 item.room_type?.name ||
                 "Loại phòng —";
               const roomTypeId =
                 item.room_type?.room_type_id ?? item.room_type_id ?? null;
-              const canCancel = !["checked_in", "completed", "cancelled"].includes(String(item.status || "").toLowerCase());
+              const roomImage =
+                item.room_type?.image ||
+                item.room?.image ||
+                "/images/RoomsSection1.jpg";
+              const draft = editDrafts[cartDisplayId] || {};
+              const nights = (() => {
+                const start = new Date(draft.check_in_date || item.check_in_date);
+                const end = new Date(draft.check_out_date || item.check_out_date);
+                const diff = (end - start) / (1000 * 60 * 60 * 24);
+                return !Number.isNaN(diff) && diff > 0 ? diff : 1;
+              })();
+              const roomPricePerNight =
+                item.room?.price_with_delta ??
+                computeDisplayPrice(item.room) ??
+                computeDisplayPrice(item.room_type);
+              const totalPrice = Number(item.total_price ?? item.price_snapshot ?? 0);
               return (
               <div
-                key={bookingDisplayId}
-                role="button"
-                tabIndex={0}
-                onClick={() => openBookingDetail(item)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    openBookingDetail(item);
-                  }
-                }}
+                key={cartDisplayId}
                 style={{
-                  border: "1px solid #e5e7eb",
+                  border: `1px solid ${statusMeta.border}`,
                   borderRadius: 10,
                   padding: 12,
                   display: "grid",
-                  gridTemplateColumns: "1fr auto",
-                  gap: 8,
-                  cursor: "pointer",
+                  gridTemplateColumns: "140px 1fr auto",
+                  gap: 12,
+                  background: statusMeta.background,
                 }}
               >
+                <img
+                  src={roomImage}
+                  alt={roomTypeName}
+                  style={{ width: "100%", height: 120, objectFit: "cover", borderRadius: 10 }}
+                  onError={(e) => {
+                    e.currentTarget.src = "/images/RoomsSection1.jpg";
+                  }}
+                />
                 <div>
-                  <div style={{ color: "#2563eb", fontWeight: 700, marginBottom: 2 }}>
-                    ID đặt phòng: #{bookingDisplayId}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 8,
+                      flexWrap: "wrap",
+                      marginBottom: 2,
+                    }}
+                  >
+                    <div style={{ color: "#2563eb", fontWeight: 700 }}>
+                      ID giỏ hàng: #{cartDisplayId}
+                    </div>
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        padding: "4px 8px",
+                        borderRadius: 999,
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: statusMeta.badgeBackground,
+                        color: statusMeta.badgeColor,
+                      }}
+                    >
+                      {statusMeta.label}
+                    </span>
                   </div>
                   <div style={{ fontWeight: 700 }}>
                     Loại phòng: {roomTypeName ||
@@ -194,9 +327,49 @@ const CartPage = () => {
                       ? `(Phòng #${item.room_id})`
                       : ""}
                   </div>
-                  <div style={{ color: "#4b5563", fontSize: 13 }}>
-                    {item.check_in_date} → {item.check_out_date} · {item.num_adults} khách
-                  </div>
+                  {editingId === cartDisplayId ? (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 120px", gap: 8, marginTop: 8 }}>
+                      <input
+                        type="date"
+                        value={draft.check_in_date || ""}
+                        onChange={(e) =>
+                          setEditDrafts((prev) => ({
+                            ...prev,
+                            [cartDisplayId]: { ...prev[cartDisplayId], check_in_date: e.target.value },
+                          }))
+                        }
+                        style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                      />
+                      <input
+                        type="date"
+                        value={draft.check_out_date || ""}
+                        onChange={(e) =>
+                          setEditDrafts((prev) => ({
+                            ...prev,
+                            [cartDisplayId]: { ...prev[cartDisplayId], check_out_date: e.target.value },
+                          }))
+                        }
+                        style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        max="10"
+                        value={draft.num_adults || 1}
+                        onChange={(e) =>
+                          setEditDrafts((prev) => ({
+                            ...prev,
+                            [cartDisplayId]: { ...prev[cartDisplayId], num_adults: Number(e.target.value || 1) },
+                          }))
+                        }
+                        style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}
+                      />
+                    </div>
+                  ) : (
+                    <div style={{ color: "#4b5563", fontSize: 13 }}>
+                      {item.check_in_date} → {item.check_out_date} · {nights} đêm · {item.num_adults} khách
+                    </div>
+                  )}
                   <div style={{ color: "#4b5563", fontSize: 13 }}>
                     Tên khách: {item.guest_full_name || "—"}
                   </div>
@@ -206,9 +379,14 @@ const CartPage = () => {
                   <div style={{ color: "#4b5563", fontSize: 13 }}>
                     Email: {item.guest_email || "—"}
                   </div>
-                  {(item.total_price || amenitySurchargeVnd > 0) && (
+                  {roomPricePerNight !== null && roomPricePerNight !== undefined && (
+                    <div style={{ color: "#111827", fontSize: 13 }}>
+                      Giá phòng: {formatRoomPrice(roomPricePerNight, displayCurrency)}/đêm
+                    </div>
+                  )}
+                  {(totalPrice || amenitySurchargeVnd > 0) && (
                     <div style={{ color: "#111827", fontSize: 13, fontWeight: 600 }}>
-                      Tổng tiền: {formatRoomPrice(item.total_price || 0, item.currency || "USD")}
+                      Tổng tiền: {formatRoomPrice(totalPrice, displayCurrency)}
                     </div>
                   )}
                   {amenitySurchargeVnd > 0 && (
@@ -222,29 +400,57 @@ const CartPage = () => {
                     </div>
                   )}
                 </div>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: 6, flexDirection: "column", alignItems: "stretch" }}>
+                  {editingId === cartDisplayId ? (
+                    <>
+                      <button
+                        onClick={() => saveCartItem(item)}
+                        disabled={loadingId === cartDisplayId}
+                        className="primary-btn"
+                      >
+                        {loadingId === cartDisplayId ? "Đang lưu..." : "Lưu thay đổi"}
+                      </button>
+                      <button
+                        onClick={cancelEditing}
+                        className="secondary-btn"
+                      >
+                        Hủy
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => startEditing(item)}
+                      className="secondary-btn"
+                    >
+                      Đổi ngày / số khách
+                    </button>
+                  )}
                   <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleCancelBooking(item);
-                    }}
-                    disabled={loadingId === bookingDisplayId || !canCancel}
+                    onClick={() => router.push(buildEditBookingUrl(item))}
+                    className="secondary-btn"
+                  >
+                    Chỉnh dịch vụ
+                  </button>
+                  <button
+                    onClick={() => handleDeleteCartItem(item)}
+                    disabled={loadingId === cartDisplayId}
                     style={{
                       padding: "8px 12px",
                       borderRadius: 8,
                       border: "1px solid #ef4444",
-                      background: canCancel ? "#fff1f2" : "#f3f4f6",
-                      color: canCancel ? "#b91c1c" : "#9ca3af",
-                      cursor: loadingId === bookingDisplayId || !canCancel ? "not-allowed" : "pointer",
+                      background: "#fff1f2",
+                      color: "#b91c1c",
+                      cursor: loadingId === cartDisplayId ? "not-allowed" : "pointer",
                       fontWeight: 600,
                     }}
                   >
-                    {loadingId === bookingDisplayId ? "Đang hủy..." : "Hủy đặt phòng"}
+                    {loadingId === cartDisplayId ? "Đang xóa..." : "Xóa khỏi giỏ"}
                   </button>
                 </div>
               </div>
               );
             })}
+            </div>
           </div>
         )}
         {/* end items */}
